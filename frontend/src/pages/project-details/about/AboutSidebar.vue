@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { Button } from "frappe-ui";
 import { AccordionRoot } from "reka-ui";
 import { InfoHoverCard } from "@/components/InfoHoverCard";
 import { PROJECT_ABOUT_HELP } from "@/pages/project-details/help";
 import { useProjectDetails } from "@/pages/project-details/useProjectDetails";
+import { useSession } from "@/session";
 import { errorMessage } from "@/utils/errors";
 import AddCustomersDialog from "./AddCustomersDialog.vue";
 import BudgetSection from "./BudgetSection.vue";
@@ -22,6 +23,13 @@ import { provideProjectSidebar } from "./useProjectSidebar";
 const { projectId } = useProjectDetails();
 const { sidebar, loading, error, reload } = provideProjectSidebar();
 
+const session = useSession();
+const sections = computed(() =>
+  SECTIONS.filter(
+    (section) =>
+      section.value !== "budget" || session.can("view_project_financials"),
+  ),
+);
 const OPEN = SECTIONS.map((section) => section.value);
 
 const SKELETON_LINES: Record<SectionKey, number> = {
@@ -73,7 +81,7 @@ const addCustomersOpen = ref(false);
       class="min-h-0 flex-1 overflow-y-auto"
     >
       <SidebarSection
-        v-for="section in SECTIONS"
+        v-for="section in sections"
         :key="section.value"
         :value="section.value"
         :title="section.title"

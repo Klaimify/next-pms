@@ -10,6 +10,7 @@ import { useProjectPhases } from "@/composables/useProjectPhases";
 import { useSession } from "@/session";
 import {
   BURN_COLUMN_KEYS,
+  FINANCIAL_KEYS,
   MAX_PINNED_COLUMNS,
   MONETARY_SORT_FIELDS,
   PIN_LIMIT_TOOLTIP,
@@ -23,6 +24,7 @@ import type { ProjectStatus, RagStatus } from "./types";
 import {
   AVAILABLE_PROJECT_COLUMNS,
   AVAILABLE_PROJECT_COLUMNS_WITHOUT_BURN,
+  AVAILABLE_PROJECT_COLUMNS_WITHOUT_FINANCIALS,
   useProjectColumns,
 } from "./useProjectColumns";
 import { useProjectFilters } from "./useProjectFilters";
@@ -52,7 +54,15 @@ const {
 const session = useSession();
 const projectPhases = useProjectPhases();
 // Boot data is fixed for the page's life, so the list is read once.
-const filterFields = projectFilterFields();
+const allFilterFields = projectFilterFields();
+const canViewFinancials = computed(() =>
+  session.can("view_project_financials"),
+);
+const filterFields = computed(() =>
+  allFilterFields.filter(
+    (field) => canViewFinancials.value || field.name !== "custom_billing_type",
+  ),
+);
 
 const search = useDebouncedSearch(() => filters.value.search, setSearch);
 
@@ -92,9 +102,19 @@ const advanced = computed({
 });
 
 const canViewBurn = computed(() => session.can("view_cost_and_invoice_burn"));
+const availableColumns = computed(() => {
+  if (!canViewFinancials.value) {
+    return AVAILABLE_PROJECT_COLUMNS_WITHOUT_FINANCIALS;
+  }
+  return canViewBurn.value
+    ? AVAILABLE_PROJECT_COLUMNS
+    : AVAILABLE_PROJECT_COLUMNS_WITHOUT_BURN;
+});
 const sortFields = computed(() =>
   PROJECT_SORT_FIELDS.filter(
-    (field) => canViewBurn.value || !BURN_COLUMN_KEYS.has(field.field),
+    (field) =>
+      (canViewFinancials.value || !FINANCIAL_KEYS.has(field.field)) &&
+      (canViewBurn.value || !BURN_COLUMN_KEYS.has(field.field)),
   ).map((field) => {
     const disabled =
       !filters.value.currency && MONETARY_SORT_FIELDS.includes(field.field);
@@ -138,7 +158,7 @@ const externalFilterCount = computed(
         placeholder="RAG Status"
         aria-label="RAG Status"
       />
-      <div class="flex shrink-0 items-center gap-1.5">
+      <div v-if="canViewFinancials" class="flex shrink-0 items-center gap-1.5">
         <Combobox
           v-model="currency"
           class="w-28"
@@ -180,11 +200,7 @@ const externalFilterCount = computed(
       <ColumnSelector
         v-if="!props.kanban"
         v-model="selectedColumns"
-        :available-columns="
-          canViewBurn
-            ? AVAILABLE_PROJECT_COLUMNS
-            : AVAILABLE_PROJECT_COLUMNS_WITHOUT_BURN
-        "
+        :available-columns="availableColumns"
         pinnable
         :max-pinned="MAX_PINNED_COLUMNS"
         :labels="{ pinLimit: PIN_LIMIT_TOOLTIP }"

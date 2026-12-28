@@ -18,8 +18,10 @@ PROJECTS_USER = "Projects User"
 PROJECTS_MANAGER = "Projects Manager"
 PMS_LEADERSHIP = "PMS Leadership"
 SYSTEM_MANAGER = "System Manager"
+# Klaimify: runs projects, allocations and direct reports' timesheets without seeing project money.
+PROJECT_TASK_USER = "Project Task User"
 
-PMS_ROLES = (EMPLOYEE, PROJECTS_USER, PROJECTS_MANAGER, PMS_LEADERSHIP, SYSTEM_MANAGER)
+PMS_ROLES = (EMPLOYEE, PROJECTS_USER, PROJECTS_MANAGER, PMS_LEADERSHIP, SYSTEM_MANAGER, PROJECT_TASK_USER)
 
 # Non-PMS roles that keep their pre-capability access to employee and timesheet data.
 HR_ROLES = frozenset({"HR User", "HR Manager"})
@@ -76,10 +78,27 @@ CAPABILITIES: dict[str, dict[str, Scope]] = {
 }
 
 
+_PROJECT_TASK_USER_GRANTS: dict[str, Scope] = {
+    "open_app": ALL,
+    "projects_page": ALL,
+    "view_allocations": ALL,
+    "manage_allocations": ALL,
+    "filter_lookups": ALL,
+    "notifications": ALL,
+    "view_others_timesheets": REPORTS,
+    "approve_week": REPORTS,
+    "team_timesheet_pages": REPORTS,
+    "view_employee_details": REPORTS,
+    "view_team_leaves": REPORTS,
+}
+for _capability, _scope in _PROJECT_TASK_USER_GRANTS.items():
+    CAPABILITIES[_capability][PROJECT_TASK_USER] = _scope
+
+
 MANAGER_FIELD_ROLES: dict[str, tuple[str, ...]] = {
-    "custom_project_manager": (PROJECTS_USER, SYSTEM_MANAGER),
-    "custom_engineering_manager": (PROJECTS_USER, SYSTEM_MANAGER),
-    "custom_account_manager_": (PROJECTS_USER, SYSTEM_MANAGER),
+    "custom_project_manager": (PROJECTS_USER, SYSTEM_MANAGER, PROJECT_TASK_USER),
+    "custom_engineering_manager": (PROJECTS_USER, SYSTEM_MANAGER, PROJECT_TASK_USER),
+    "custom_account_manager_": (PROJECTS_USER, SYSTEM_MANAGER, PROJECT_TASK_USER),
 }
 
 

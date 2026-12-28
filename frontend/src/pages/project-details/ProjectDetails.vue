@@ -83,6 +83,7 @@ const tabs = computed(() =>
     showRagStats: Boolean(window.boot?.show_rag_trigger_page),
     reportsEnabled: Boolean(doc.value?.custom_enable_project_report_generation),
     canGeneratePmReports: session.canGeneratePmReports,
+    canViewFinancials: session.can("view_project_financials"),
   }),
 );
 

@@ -183,3 +183,18 @@ class TestLeaveRealtimePayload(LeaveRealtimeTestCase):
         self.assertTrue(payloads)
         for payload in payloads:
             self.assertNotIn(leave.name, [row["name"] for row in payload["leaves"]])
+
+    def test_cancel_by_user_without_timesheet_access(self):
+        """An HR Manager holds no timesheet role; publishing must not block the cancel."""
+        hr_user = "leave-realtime-hr@example.com"
+        if not frappe.db.exists("User", hr_user):
+            user = frappe.get_doc({"doctype": "User", "email": hr_user, "first_name": "HR", "send_welcome_email": 0})
+            user.insert(ignore_permissions=True).add_roles("HR Manager")
+        leave = self._make_leave(WED_OCT_14, WED_OCT_14)
+        leave.status = "Approved"
+        leave.submit()
+
+        with self.set_user(hr_user):
+            leave.cancel()
+
+        self.assertEqual(leave.docstatus, 2)

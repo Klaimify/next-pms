@@ -528,6 +528,26 @@ def enrich_project_with_calculated_fields(
     return enriched
 
 
+FINANCIAL_LIST_KEYS = (
+    "burn_rate_per_week",
+    "cost_burn",
+    "total_budget",
+    "profit_margin",
+    "lifetime_value_to_date",
+    "billing_type",
+)
+
+
+def _strip_financials(project: dict) -> dict:
+    """Blank the financial values for users without the view_project_financials capability."""
+    return {key: None if key in FINANCIAL_LIST_KEYS else value for key, value in project.items()}
+
+
+def _kanban_card(project: dict, show_financials: bool) -> dict:
+    card = enrich_project_for_kanban(project)
+    return card if show_financials else _strip_financials(card)
+
+
 def enrich_project_for_kanban(project: dict) -> dict:
     """Add minimal fields to a project dict for kanban view (no heavy calculations)."""
     return {
@@ -634,8 +654,10 @@ def get_projects_view(
     fields = LIST_VIEW_FIELDS if view == "list" else KANBAN_VIEW_FIELDS
 
     sort_field, sort_direction = parse_order_by(order_by)
+    show_financials = has_capability("view_project_financials")
     can_view_burn = has_capability("view_cost_and_invoice_burn")
-    if sort_field == "cost_burn_percent" and not can_view_burn:
+    money_sort = sort_field in COMPUTED_SORT_FIELDS and sort_field != "contract_end_date"
+    if (money_sort and not show_financials) or (sort_field == "cost_burn_percent" and not can_view_burn):
         sort_field, order_by = "", "modified desc"
     use_computed_sort = view == "list" and sort_field in COMPUTED_SORT_FIELDS
     if sort_field in COMPUTED_SORT_FIELDS and not use_computed_sort:
@@ -702,7 +724,9 @@ def get_projects_view(
             for project in enriched_projects:
                 project["cost_burn"] = None
 
-        if currency:
+        if not show_financials:
+            enriched_projects = [_strip_financials(project) for project in enriched_projects]
+        elif currency:
             _apply_currency_conversion(enriched_projects, currency)
 
         return {
@@ -721,12 +745,12 @@ def get_projects_view(
         for project in projects:
             phase = project.get("custom_project_phase")
             if phase and phase in phase_groups:
-                phase_groups[phase].append(enrich_project_for_kanban(project))
+                phase_groups[phase].append(_kanban_card(project, show_financials))
             elif phase:
                 # Phase exists but not in predefined phases - create a group for it
                 if phase not in phase_groups:
                     phase_groups[phase] = []
-                phase_groups[phase].append(enrich_project_for_kanban(project))
+                phase_groups[phase].append(_kanban_card(project, show_financials))
 
         return {
             "columns": phases,
@@ -1138,6 +1162,7 @@ def get_project_tracking(project: str):
             valid_from fall back to the flat-rate values when blank.
     """
     require_capability("projects_page")
+    require_capability("view_project_financials")
 
     if not project:
         frappe.throw(frappe._("Project is required"), frappe.MandatoryError)
@@ -1338,12 +1363,7 @@ def get_project_sidebar(project: str):
 
     is_retainer = project_doc.get("custom_billing_type") == "Retainer"
 
-    total_budget = get_total_budget(project_doc)
-    cost_accrued = get_budget_burn_accrued(project_doc)
-    forecast = get_project_forecast(project, project_doc)
-    target_cost = flt(project_doc.custom_target_cost)
-
-    return {
+    sidebar = {
         "summary": project_doc.get("custom_short_summary"),
         "details": {
             "project_name": project_doc.project_name,
@@ -1358,13 +1378,6 @@ def get_project_sidebar(project: str):
             "website": project_doc.get("custom_website"),
             "github": _get_github_url(project_doc),
             "opportunity": _get_opportunity_link(project_doc),
-        },
-        "burn": {
-            "total_budget": total_budget,
-            "cost_accrued": cost_accrued,
-            "cost_forecasted": forecast["cost"],
-            "budget_forecasted": forecast["budget"],
-            "target_cost": target_cost,
         },
         "progress": {
             "actual_time": flt(project_doc.actual_time),
@@ -1381,9 +1394,6 @@ def get_project_sidebar(project: str):
             project_doc.get("custom_engineering_manager"),
         ),
         "customers": _get_project_customers(project_doc),
-        "billing_team": (
-            _get_project_billing_team(project) if project_doc.get("custom_billing_type") == "Time and Material" else []
-        ),
         "manager_roles": {
             "project_manager": list(MANAGER_FIELD_ROLES["custom_project_manager"]),
             "engineering_manager": list(MANAGER_FIELD_ROLES["custom_engineering_manager"]),
@@ -1399,3 +1409,20 @@ def get_project_sidebar(project: str):
             )
         ),
     }
+
+    # Left out, not blanked, for users who can't see project money.
+    if has_capability("view_project_financials"):
+        forecast = get_project_forecast(project, project_doc)
+        sidebar["burn"] = {
+            "total_budget": get_total_budget(project_doc),
+            "cost_accrued": get_budget_burn_accrued(project_doc),
+            "cost_forecasted": forecast["cost"],
+            "budget_forecasted": forecast["budget"],
+            "target_cost": flt(project_doc.custom_target_cost),
+        }
+        sidebar["billing_team"] = (
+            _get_project_billing_team(project)
+            if project_doc.get("custom_billing_type") == "Time and Material"
+            else []
+        )
+    return sidebar

@@ -12,11 +12,13 @@ interface TabFlags {
   reportsEnabled: boolean;
   /** `session.canGeneratePmReports`: the Slack app and the report LLM settings are present */
   canGeneratePmReports: boolean;
+  /** The view_project_financials capability */
+  canViewFinancials: boolean;
 }
 
 /**
  * The tabs this project shows: RAG stats and Reports only when enabled, and Reports
- * only where the site can generate them.
+ * only where the site can generate them. Tracking needs project money.
  */
 export function visibleTabs(flags: TabFlags): ProjectTab[] {
   return PROJECT_TABS.filter((tab) => {
@@ -24,6 +26,7 @@ export function visibleTabs(flags: TabFlags): ProjectTab[] {
     if (tab.value === "reports") {
       return flags.canGeneratePmReports && flags.reportsEnabled;
     }
+    if (tab.value === "tracking") return flags.canViewFinancials;
     return true;
   });
 }

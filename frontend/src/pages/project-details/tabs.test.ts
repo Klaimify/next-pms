@@ -6,6 +6,7 @@ const all = {
   showRagStats: true,
   reportsEnabled: true,
   canGeneratePmReports: true,
+  canViewFinancials: true,
 };
 const values = (flags: typeof all) =>
   visibleTabs(flags).map((tab) => tab.value);
@@ -13,6 +14,12 @@ const values = (flags: typeof all) =>
 describe("visibleTabs", () => {
   it("shows every tab, in order, when all are enabled", () => {
     expect(visibleTabs(all)).toEqual([...PROJECT_TABS]);
+  });
+
+  it("hides Tracking without project financials", () => {
+    expect(values({ ...all, canViewFinancials: false })).not.toContain(
+      "tracking",
+    );
   });
 
   it("hides each conditional tab on its own flag", () => {
@@ -23,6 +30,7 @@ describe("visibleTabs", () => {
         showRagStats: false,
         reportsEnabled: false,
         canGeneratePmReports: true,
+        canViewFinancials: true,
       }),
     ).toEqual([
       "overview",

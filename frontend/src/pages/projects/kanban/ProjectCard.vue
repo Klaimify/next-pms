@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { Avatar, Tooltip } from "frappe-ui";
+import { useSession } from "@/session";
 import { formatProjectDate } from "@/utils/date";
 import RagDot from "../cells/RagDot.vue";
 import { CLICK_DRAG_THRESHOLD_PX } from "../constants";
@@ -11,6 +12,7 @@ import type { KanbanProjectItem, RagStatus } from "../types";
 const props = defineProps<{ project: KanbanProjectItem }>();
 
 const router = useRouter();
+const session = useSession();
 
 const dateRange = computed(() =>
   [props.project.start_date, props.project.end_date]
@@ -103,7 +105,10 @@ function onPointerUp(event: PointerEvent) {
           <span v-else class="truncate">N/A</span>
         </div>
       </Tooltip>
-      <Tooltip :text="KANBAN_CARD_TOOLTIP.billingType">
+      <Tooltip
+        v-if="session.can('view_project_financials')"
+        :text="KANBAN_CARD_TOOLTIP.billingType"
+      >
         <div class="flex w-full items-center gap-2">
           <span class="lucide-layout-grid size-4 shrink-0" aria-hidden="true" />
           <span class="truncate">{{ project.billing_type ?? "N/A" }}</span>

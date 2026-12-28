@@ -297,7 +297,9 @@ def get_timesheet_approver_users(employee: str, start_date: str) -> set[str]:
             approvers.update(
                 project[fieldname]
                 for fieldname in manager_fields
-                if project[fieldname] and not get_missing_manager_role(fieldname, project[fieldname])
+                if project[fieldname]
+                and not get_missing_manager_role(fieldname, project[fieldname])
+                and has_capability("approve_project_timesheets", project[fieldname])
             )
 
     user_id, reports_to = frappe.db.get_value("Employee", employee, ["user_id", "reports_to"]) or (None, None)

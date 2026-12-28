@@ -8,6 +8,7 @@ from next_pms.permissions.capabilities import (
     EMPLOYEE,
     PMS_LEADERSHIP,
     PMS_ROLES,
+    PROJECT_TASK_USER,
     PROJECTS_MANAGER,
     PROJECTS_USER,
     SYSTEM_MANAGER,
@@ -112,6 +113,7 @@ PERMISSION_MAP: dict[str, tuple[PermRule, ...]] = {
     "Project": (
         rule(EMPLOYEE, "select read", if_owner=1),
         rule("Desk User", "read", permlevel=1),
+        rule(PROJECT_TASK_USER, "select read write"),
         rule(PROJECTS_USER, "read write create delete report export share print email"),
         rule(PROJECTS_USER, "read export", permlevel=1),
         rule(PROJECTS_USER, "read export", permlevel=2),
@@ -128,12 +130,14 @@ PERMISSION_MAP: dict[str, tuple[PermRule, ...]] = {
     "Task": (
         rule(EMPLOYEE, "read write create"),
         rule(EMPLOYEE, "read write create delete", if_owner=1),
+        rule(PROJECT_TASK_USER, "select read write create"),
         rule(PROJECTS_USER, "select read write create delete report share print email"),
         rule(PROJECTS_USER, "read write export", permlevel=1),
         rule(PROJECTS_MANAGER, "read create export import"),
         rule(SYSTEM_MANAGER, _FULL),
         rule(SYSTEM_MANAGER, "read write export", permlevel=1),
     ),
+    "Resource Allocation": (rule(PROJECT_TASK_USER, "select read write create delete"),),
     "Customer": (
         rule(PROJECTS_USER, "select read"),
         rule(PROJECTS_MANAGER, "read export"),
@@ -194,10 +198,9 @@ ROLE_PROFILES: dict[str, tuple[str, ...]] = {
 
 
 def create_pms_roles() -> None:
-    if not frappe.db.exists("Role", PMS_LEADERSHIP):
-        frappe.get_doc({"doctype": "Role", "role_name": PMS_LEADERSHIP, "desk_access": 1}).insert(
-            ignore_permissions=True
-        )
+    for role in (PMS_LEADERSHIP, PROJECT_TASK_USER):
+        if not frappe.db.exists("Role", role):
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 
 
 def create_pms_role_profiles() -> None:

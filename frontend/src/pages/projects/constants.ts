@@ -68,6 +68,15 @@ export const PINNED_COLUMNS_PARAM = "pinned";
 
 export const MAX_PINNED_COLUMNS = 3;
 
+/** Columns and sorts that show project money, hidden without view_project_financials. */
+export const FINANCIAL_KEYS: ReadonlySet<string> = new Set([
+  "burn_rate_per_week",
+  "cost_burn_percent",
+  "total_budget",
+  "profit_margin",
+  "lifetime_value_to_date",
+]);
+
 export const PIN_LIMIT_TOOLTIP = `You can pin up to ${MAX_PINNED_COLUMNS} columns`;
 
 export const PROJECT_LIST_COLUMNS: ProjectListColumn[] = [

@@ -7,6 +7,7 @@ import { parseColumnKeys, queryString } from "@/utils/query";
 import {
   BURN_COLUMN_KEYS,
   COLUMN_ORDER_PARAM,
+  FINANCIAL_KEYS,
   MAX_PINNED_COLUMNS,
   PINNED_COLUMNS_PARAM,
   PROJECT_LIST_COLUMNS,
@@ -29,6 +30,12 @@ export const AVAILABLE_PROJECT_COLUMNS: SelectorColumn[] =
 export const AVAILABLE_PROJECT_COLUMNS_WITHOUT_BURN: SelectorColumn[] =
   AVAILABLE_PROJECT_COLUMNS.filter(
     (column) => !BURN_COLUMN_KEYS.has(column.value),
+  );
+
+/** The columns offered to those who can't see project money at all. */
+export const AVAILABLE_PROJECT_COLUMNS_WITHOUT_FINANCIALS: SelectorColumn[] =
+  AVAILABLE_PROJECT_COLUMNS.filter(
+    (column) => !FINANCIAL_KEYS.has(column.value),
   );
 
 /** The known column keys in a saved list or comma-separated param. */
@@ -72,10 +79,14 @@ export function useProjectColumns() {
   const patchQuery = useQueryPatch();
   const session = useSession();
 
-  const shown = (keys: string[]) =>
-    session.can("view_cost_and_invoice_burn")
+  const shown = (keys: string[]) => {
+    if (!session.can("view_project_financials")) {
+      return keys.filter((key) => !FINANCIAL_KEYS.has(key));
+    }
+    return session.can("view_cost_and_invoice_burn")
       ? keys
       : keys.filter((key) => !BURN_COLUMN_KEYS.has(key));
+  };
 
   const order = computed(() => {
     const keys = parseKeys(queryString(route.query[COLUMN_ORDER_PARAM]));
