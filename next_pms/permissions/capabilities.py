@@ -19,9 +19,10 @@ PROJECTS_MANAGER = "Projects Manager"
 PMS_LEADERSHIP = "PMS Leadership"
 SYSTEM_MANAGER = "System Manager"
 # Klaimify: runs projects, allocations and direct reports' timesheets without seeing project money.
+# Not one of PMS_ROLES, so that resetting our doctypes keeps the permission rows it was given.
 PROJECT_TASK_USER = "Project Task User"
 
-PMS_ROLES = (EMPLOYEE, PROJECTS_USER, PROJECTS_MANAGER, PMS_LEADERSHIP, SYSTEM_MANAGER, PROJECT_TASK_USER)
+PMS_ROLES = (EMPLOYEE, PROJECTS_USER, PROJECTS_MANAGER, PMS_LEADERSHIP, SYSTEM_MANAGER)
 
 # Non-PMS roles that keep their pre-capability access to employee and timesheet data.
 HR_ROLES = frozenset({"HR User", "HR Manager"})

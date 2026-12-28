@@ -111,6 +111,10 @@ class TestProjectTaskUser(IntegrationTestCase):
         doc.apply_fieldlevel_read_permissions()
         self.assertFalse(doc.get("estimated_costing"))
 
+    def test_keeps_allocation_access(self):
+        for ptype in ("read", "write", "create", "delete"):
+            self.assertTrue(frappe.has_permission("Resource Allocation", ptype, user=USER), ptype)
+
     def _task(self):
         return frappe.db.get_value("Task", {"project": self.project}) or (
             frappe.get_doc({"doctype": "Task", "subject": "PTU task", "project": self.project}).insert().name
