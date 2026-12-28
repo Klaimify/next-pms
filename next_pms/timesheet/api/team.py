@@ -8,6 +8,7 @@ from frappe import (
     db,
     enqueue,
     get_all,
+    get_cached_value,
     get_doc,
     get_value,
     log_error,
@@ -19,6 +20,8 @@ from frappe import (
 from frappe.utils.data import add_days, flt, getdate
 
 from next_pms.api.utils import error_logger
+from next_pms.permissions.capabilities import require_capability
+from next_pms.permissions.scope import get_employee_scope
 from next_pms.timesheet.doc_events.timesheet import (
     flush_cache,
     get_date_restriction_message,
@@ -37,12 +40,10 @@ from .utils import (
     build_chunk_context,
     build_employee_week_details,
     can_approve_project_timesheets,
+    can_approve_week,
     employee_condition_kwargs,
-    employee_has_higher_access,
     get_week_dates,
     has_scoped_timesheets_before,
-    is_direct_report_reviewer,
-    only_for_team_reviewers,
     resolve_team_employee_scope,
     resolve_team_members,
     update_weekly_status_of_timesheet,
@@ -99,7 +100,7 @@ def get_team_timesheet_data(
     counts. Both derive membership from `resolve_team_members`, so this endpoint's
     `total_count` and that endpoint's `member_count` cannot drift.
     """
-    only_for_team_reviewers()
+    require_capability("team_timesheet_pages")
 
     start = int(start)
     page_length = max(0, min(int(page_length), MAX_TEAM_TIMESHEET_PAGE_LENGTH))
@@ -145,8 +146,15 @@ def get_team_timesheet_data(
     )
 
     context = build_chunk_context(page_employees, [week], scope.parsed_filters)
+    approver = get_employee_scope("approve_week")
+    # Per viewer, so it stays out of build_team_member_payload: the realtime publisher reuses
+    # that payload for every viewer.
     response["members"] = [
-        build_team_member_payload(employee, context, week, scope.has_filters) for employee in page_employees
+        {
+            **build_team_member_payload(employee, context, week, scope.has_filters),
+            "can_approve": employee.name != approver.employee and approver.allows(employee.name),
+        }
+        for employee in page_employees
     ]
     response["has_more"] = start + page_length < total_count
     return response
@@ -170,7 +178,7 @@ def get_team_timesheet_weeks(
     a Task or Timesheet Detail filter does reach the detail rows, since qualifying a week
     against it cannot be answered from the Timesheet table alone.
     """
-    only_for_team_reviewers()
+    require_capability("team_timesheet_pages")
 
     max_week = int(max_week)
     scope = resolve_team_employee_scope(
@@ -231,7 +239,7 @@ def get_team_timesheet_member_week(employee: str, start_date: str, by_pass_acces
     update replaces a single row instead of forcing a reload of the whole week.
     """
     if not by_pass_access_check:
-        only_for_team_reviewers()
+        require_capability("team_timesheet_pages")
 
     week = get_week_dates(date=start_date)
     employee_rows, _ = filter_employees(page_length=1, start=0, ids=[employee], ignore_default_filters=True)
@@ -254,14 +262,9 @@ def approve_or_reject_timesheet(
     employee, day and project, so the subset is a plain filter on `parent_project` rather
     than a partial write to a shared document.
     """
-    only_for_team_reviewers()
-
     # No role approves its own week - a reviewer role is permission to review someone else.
     if employee == get_employee_from_user():
         return throw(_("You cannot approve or reject your own timesheets."))
-
-    if is_direct_report_reviewer() and db.get_value("Employee", employee, "reports_to") != get_employee_from_user():
-        return throw(_("You can only approve or reject timesheets of your direct reports."), exc=PermissionError)
 
     if not dates:
         return throw(_("Please select the dates to approve or reject the timesheet."))
@@ -269,6 +272,11 @@ def approve_or_reject_timesheet(
     if project and not can_approve_project_timesheets(project, employee):
         return throw(
             _("You are not authorized to approve or reject timesheets for this project."),
+            exc=PermissionError,
+        )
+    if not project and not can_approve_week(employee):
+        return throw(
+            _("You are not authorized to approve or reject this employee's timesheets."),
             exc=PermissionError,
         )
 
@@ -482,11 +490,6 @@ def _approve_or_reject_timesheet(
 
     db.begin()
     try:
-        # Calculate permission once instead of per timesheet. A project manager deciding a
-        # project of someone who does not report to them has no higher access to the
-        # employee, but the endpoint has already authorised this decision.
-        has_permission = employee_has_higher_access(employee, ptype="write") or bool(project)
-
         for timesheet in timesheets_to_process:
             doc = get_doc("Timesheet", timesheet.name)
             doc.custom_approval_status = status
@@ -494,7 +497,9 @@ def _approve_or_reject_timesheet(
                 if flt(log.rejected_hours):
                     continue
                 log.custom_rejection_reason = note if status == "Rejected" else None
-            doc.save(ignore_permissions=has_permission)
+            # ignore_permissions: approve_or_reject_timesheet already checked that the caller may
+            # decide this week or project; approvers hold no write on others' timesheets.
+            doc.save(ignore_permissions=True)
             if status == "Approved":
                 doc.submit()
 
@@ -521,7 +526,8 @@ def _approve_or_reject_timesheet(
             employee=employee,
             link=f"/next-pms/team/employee/{employee}{date_param}",
         )
-        sendmail(recipients=[session.user], subject=subject, message=message)
+        # A user ID is not an email address: from Frappe v17 a new user's ID is random
+        sendmail(recipients=[get_cached_value("User", session.user, "email")], subject=subject, message=message)
 
 
 def _restore_parked_timesheets(timesheets: list, employee: str):
@@ -602,4 +608,7 @@ def trigger_notification_for_approved_or_rejected_timesheet(
     }
     message = frappe.render_template(email_message, args)  # nosemgrep - trusted Email Template from DB
     subject = frappe.render_template(email_subject, args)  # nosemgrep - trusted Email Template from DB
-    frappe.sendmail(recipients=employee.user_id, subject=subject, message=message)
+    recipient = frappe.get_cached_value("User", employee.user_id, "email") if employee.user_id else None
+    if not recipient:
+        return
+    frappe.sendmail(recipients=recipient, subject=subject, message=message)

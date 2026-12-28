@@ -22,11 +22,13 @@ test.describe("Employee: Settings", () => {
 
     await expect(settings.dialog).toBeVisible();
     await expect(settings.label(USER_CONFIGURATION)).toBeVisible();
-    const tabs = settings.section(USER_CONFIGURATION).getByRole("button");
-    await expect(tabs).toHaveText(["Profile", "Timesheets"]);
+    await expect(settings.tabs(USER_CONFIGURATION)).toHaveText([
+      "Profile",
+      "Timesheets",
+    ]);
     await expect(settings.tab(USER_CONFIGURATION, "Profile")).toHaveAttribute(
-      "aria-current",
-      "page",
+      "aria-selected",
+      "true",
     );
     await expect(
       settings.dialog.getByRole("heading", { level: 2, name: "Profile" }),
@@ -34,7 +36,7 @@ test.describe("Employee: Settings", () => {
     await expect(page).toHaveURL(/\/next-pms\/timesheet/);
   });
 
-  test("TC380: Without System Manager or Delivery Manager the dialog has only User Configuration", async ({
+  test("TC380: Without System Manager or PMS Leadership the dialog has only User Configuration", async ({
     browser,
   }) => {
     allure.story("Settings");
@@ -43,15 +45,16 @@ test.describe("Employee: Settings", () => {
       await own.open();
       await expect(own.label(USER_CONFIGURATION)).toBeVisible();
       await expect(own.label("System Configuration")).toHaveCount(0);
-      await expect(own.dialog.getByRole("navigation")).toHaveCount(1);
-      await expect(
-        own.section(USER_CONFIGURATION).getByRole("button"),
-      ).toHaveText(["Profile", "Timesheets"]);
+      await expect(own.sections).toHaveCount(1);
+      await expect(own.tabs(USER_CONFIGURATION)).toHaveText([
+        "Profile",
+        "Timesheets",
+      ]);
     };
 
     await only(settings.page);
 
-    // The manager has Projects Manager and Timesheet Manager, which are not system roles.
+    // The manager has Projects Manager, which is not a system role.
     const context = await signedInAsRole(browser, "manager");
     try {
       const page = await context.newPage();
@@ -77,7 +80,7 @@ test.describe("Employee: Settings", () => {
       settings.dialog.getByText(process.env.EMP_EMAIL, { exact: true }),
     ).toBeVisible();
     await expect(
-      settings.dialog.getByRole("button", { name: "Change Password" }),
+      settings.dialog.getByRole("link", { name: "Change Password" }),
     ).toBeVisible();
   });
 });

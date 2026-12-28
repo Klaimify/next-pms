@@ -2,7 +2,8 @@ import frappe
 from frappe import _dict, get_all, whitelist
 from frappe.utils.caching import redis_cache
 
-from next_pms.utils.permissions import can_view_financials
+from next_pms.api.generate_pm_report import is_pm_report_configured
+from next_pms.permissions.capabilities import get_user_capabilities
 
 
 @frappe.whitelist(methods=["GET"])
@@ -21,16 +22,29 @@ def has_industry_field():
     return frappe.get_meta("Project").has_field("custom_industry")
 
 
+def has_reporting_manager_field():
+    """Whether Employee has the Reporting Manager field (added by the rtcamp app, absent elsewhere)."""
+    return frappe.get_meta("Employee").has_field("custom_reporting_manager")
+
+
+def has_leave_half_field():
+    """Whether Leave Application has the First Half/Second Half field (added by the rtcamp app)."""
+    return frappe.get_meta("Leave Application").has_field("custom_first_halfsecond_half")
+
+
 @whitelist(methods=["GET"])
 def get_data():
-    """returns roles, currencies, has_business_unit, has_industry and can_view_financials data for the current user"""
+    """returns roles.currencies, has_business_unit, has_industry  data for the current user or passed in user"""
     return {
         "roles": get_current_user_roles(),
+        "capabilities": get_user_capabilities(),
         "currencies": get_currencies(),
         "has_business_unit": has_bu_field(),
         "has_industry": has_industry_field(),
+        "has_reporting_manager": has_reporting_manager_field(),
+        "has_leave_half_field": has_leave_half_field(),
+        "can_generate_pm_reports": is_pm_report_configured(),
         "backdate_restricted_before": get_own_backdate_restriction_boundary(),
-        "can_view_financials": can_view_financials(),
     }
 
 

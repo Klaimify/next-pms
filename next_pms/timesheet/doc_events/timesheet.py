@@ -2,14 +2,19 @@ from collections import defaultdict
 
 import frappe
 from frappe import _, get_value, throw
-from frappe.utils import add_days, cint, date_diff, flt, formatdate, get_link_to_form, getdate, today
-
-ROLES = {
-    "Projects Manager",
-    "HR User",
-    "HR Manager",
-    "Projects User",
-}
+from frappe.utils import (
+    add_days,
+    add_to_date,
+    cint,
+    date_diff,
+    flt,
+    formatdate,
+    get_datetime,
+    get_link_to_form,
+    getdate,
+    time_diff_in_hours,
+    today,
+)
 
 
 #  Doc Events for Timesheet DocType
@@ -23,6 +28,7 @@ def validate(doc, method=None):
 
 
 def before_insert(doc, method=None):
+    apply_entry_rules(doc)
     set_date(doc)
     validate_existing_timesheet(doc)
     validate_approved_timesheet(doc)
@@ -39,7 +45,9 @@ def before_save(doc, method=None):
         to_time = get_datetime(data.to_time).replace(hour=0, minute=0, second=0, microsecond=0)
         doc.time_logs[key].from_time = from_time
         doc.time_logs[key].to_time = to_time
-        doc.time_logs[key].project = get_value("Task", {"name": doc.time_logs[key].task}, "project")
+        # An old entry without a task keeps its project.
+        if data.task:
+            doc.time_logs[key].project = get_value("Task", data.task, "project")
     validate_start_date(doc)
 
 
@@ -51,7 +59,7 @@ def on_update(doc, method=None):
     # The attribute ignore_backdated_validation is only available when re-caclulating
     # the timesheets, hence publish events when it is false
     if not doc.ignore_backdated_validation:
-        publish_timesheet_update(doc.employee, doc.start_date)
+        publish_timesheet_update(doc.employee, doc.start_date, _touched_projects(doc))
 
 
 def after_delete(doc, method=None):
@@ -60,10 +68,11 @@ def after_delete(doc, method=None):
     # The attribute ignore_backdated_validation is only available when re-caclulating
     # the timesheets, hence publish events when it is false
     if not doc.ignore_backdated_validation:
-        publish_timesheet_update(doc.employee, doc.start_date)
+        publish_timesheet_update(doc.employee, doc.start_date, _touched_projects(doc))
 
 
 def before_validate(doc, method=None):
+    apply_entry_rules(doc)
     set_parent_project(doc)
     move_rejected_hours(doc)
 
@@ -82,10 +91,112 @@ def on_cancel(doc, method=None):
     # The attribute ignore_backdated_validation is only available when re-caclulating
     # the timesheets, hence publish events when it is false
     if not doc.ignore_backdated_validation:
-        publish_timesheet_update(doc.employee, doc.start_date)
+        publish_timesheet_update(doc.employee, doc.start_date, _touched_projects(doc))
+
+
+def refuse_direct_row(doc, method=None):
+    """Timesheet Detail: a row saved on its own skips every Timesheet rule and total. Rows saved
+    with their timesheet don't run this."""
+    throw(_("A time entry can only be saved with its timesheet.") + " " + _how_to_log_time())
 
 
 #  Custom Methods for Timesheet DocType events
+def apply_entry_rules(doc):
+    """Make every new or changed time entry what the timesheet page would save, whoever writes it:
+    the page, the desk, a script, an import or an AI assistant. What the task decides is filled in,
+    and what can't be decided is refused with the way to do it. Entries that didn't change are left
+    alone, so old timesheets can still be saved, approved and recalculated."""
+    if doc.docstatus == 2:
+        return
+    if not doc.time_logs:
+        throw(_("A timesheet needs at least one time entry in {0}.").format("time_logs") + " " + _how_to_log_time())
+    previous = None if doc.is_new() else doc.get_doc_before_save()
+    saved = {row.name: row for row in previous.time_logs} if previous else {}
+
+    protect_approval_status(doc, previous)
+    if saved and saved.keys().isdisjoint(row.name for row in doc.time_logs):
+        throw(
+            _("This would remove the {0} time entries already in {1}.").format(len(saved), doc.name)
+            + " "
+            + _how_to_log_time()
+        )
+    changed = [row for row in doc.time_logs if is_changed(row, saved.get(row.name))]
+    for row in changed:
+        # Only the rows an amendment is created with are copies that keep their billable choice.
+        fill_from_task(row, is_new=row.name not in saved, amended=bool(doc.amended_from) and not previous)
+    if changed or (previous and doc.parent_project != previous.parent_project):
+        days = {getdate(row.from_time) for row in doc.time_logs}
+        projects = {row.project for row in doc.time_logs}
+        if previous:
+            days.add(getdate(previous.start_date))
+            projects.add(doc.parent_project)
+        if len(days) > 1:
+            throw(_("A timesheet holds one day.") + " " + _how_to_log_time())
+        if len(projects) > 1:
+            throw(_("A timesheet holds one project.") + " " + _how_to_log_time())
+    if not previous:
+        # Before validate_existing_timesheet, which looks for the same day and project.
+        doc.parent_project = doc.time_logs[0].project
+    elif (doc.employee, doc.parent_project) != (previous.employee, previous.parent_project):
+        # The day comes from the entries, whatever dates the caller sent.
+        set_date(doc)
+        validate_existing_timesheet(doc)
+
+
+def is_changed(row, saved_row):
+    return (
+        not saved_row
+        or row.task != saved_row.task
+        or row.project != saved_row.project
+        or getdate(row.from_time) != getdate(saved_row.from_time)
+    )
+
+
+def fill_from_task(row, is_new, amended):
+    task = row.task and get_value("Task", row.task, ["project", "custom_is_billable"], as_dict=True)
+    if not task:
+        throw(
+            _("Row {0}: a time entry needs a task. Ask which one; do not guess.").format(row.idx)
+            + " "
+            + _how_to_log_time()
+        )
+    if row.from_time and row.to_time and get_datetime(row.to_time) < get_datetime(row.from_time):
+        throw(_("Row {0}: To Time cannot be before From Time.").format(row.idx))
+    row.project = task.project
+    # As on the page: a saved entry keeps its billable choice when its task changes.
+    if is_new and not (amended or row.flags.keep_billable):
+        row.is_billable = task.custom_is_billable
+    if not row.from_time and row.to_time:
+        row.from_time = add_to_date(row.to_time, hours=-flt(row.hours))
+    if not row.from_time:
+        throw(_("Row {0}: From Time is needed, for the day of the entry.").format(row.idx))
+    if not flt(row.hours) and not flt(row.rejected_hours) and row.to_time:
+        row.hours = time_diff_in_hours(row.to_time, row.from_time)
+    # Only the day is kept, so an entry that runs past midnight stays on the day it started.
+    row.to_time = row.from_time
+
+
+def protect_approval_status(doc, previous):
+    """The status comes from the approval flow. A new timesheet has none yet, and only a System
+    Manager may set it on their own timesheet, as in validate_self_approval."""
+    if not previous:
+        if doc.docstatus == 0:
+            doc.custom_approval_status = "Not Submitted"
+        return
+    from next_pms.timesheet.api.employee import get_employee_from_user
+
+    if doc.employee == get_employee_from_user() and "System Manager" not in frappe.get_roles():
+        doc.custom_approval_status = previous.custom_approval_status
+
+
+def _how_to_log_time() -> str:
+    # Short, as AI clients cut long errors: Frappe Flow keeps 300 characters.
+    return _(
+        "To log time from code or AI, call next_pms.timesheet.api.timesheet.bulk_save with timesheet_entries: "
+        "a list of date, task, hours, description, employee. It picks the right timesheet."
+    )
+
+
 def set_date(doc):
     if doc.docstatus == 2 and not doc.time_logs:
         return
@@ -375,15 +486,15 @@ def _rejection_window_start(today_date, window_days: int, non_working_days: set)
 def _get_effective_backdated_allowed_days(employees: list) -> dict:
     """Resolves the 'allow backdated entries till' day threshold for every employee in
     `employees`, from the current session user's perspective: the manager threshold applies
-    if they hold a manager-ish role (see ROLES) and are looking at someone else's record, the
+    if they review others' timesheets (or hold an HR role) and are looking at someone else's record, the
     employee threshold otherwise. Reads the viewer's roles/employee record and both settings
     once, no matter how many employees are passed."""
     from frappe import get_roles
 
+    from next_pms.permissions.capabilities import HR_ROLES, has_capability
     from next_pms.timesheet.api.employee import get_employee_from_user
 
-    frappe_roles = set(get_roles())
-    has_access = ROLES.intersection(frappe_roles)
+    has_access = has_capability("view_others_timesheets") or HR_ROLES.intersection(get_roles())
     viewer_employee = get_employee_from_user()
 
     employee_days = frappe.db.get_single_value("Timesheet Settings", "allow_backdated_entries_till_employee") or 0
@@ -462,6 +573,7 @@ def validate_existing_timesheet(doc, method=None):
             "end_date": doc.end_date,
             "parent_project": doc.parent_project,
             "docstatus": ["!=", 2],
+            "name": ["!=", doc.name or ""],
         },
     )
     if existing_timesheet:
@@ -469,6 +581,8 @@ def validate_existing_timesheet(doc, method=None):
             _("{0} already exists for the given date range.").format(
                 get_link_to_form("Timesheet", existing_timesheet, existing_timesheet)
             )
+            + " "
+            + _how_to_log_time()
         )
 
 
@@ -547,28 +661,37 @@ def flush_cache(doc):
     frappe.cache.hdel(cache_key, week_cache_key)
 
 
-def publish_timesheet_update(employee, start_date):
+def publish_timesheet_update(employee, start_date, affected_projects=()):
+    """Tells the users who may show `employee`'s week that it changed. `affected_projects` are
+    projects the change took time off, which the week no longer names: their managers may still
+    show the employee there."""
     from frappe import publish_realtime
-    from frappe.realtime import get_site_room
     from frappe.utils import get_date_str
 
+    from next_pms.permissions.scope import get_realtime_audience
     from next_pms.timesheet.api.project import get_project_timesheet_member_week
     from next_pms.timesheet.api.team import get_team_timesheet_member_week
     from next_pms.timesheet.api.timesheet import build_timesheet_data
+    from next_pms.timesheet.api.utils import get_week_dates
 
-    data = build_timesheet_data(employee, start_date, 1)
-    publish_realtime(
-        f"timesheet_update::{employee}",
-        {"message": data},
-        after_commit=True,
-        room=get_site_room(),
-    )
-    publish_realtime(
-        f"timesheet_update::{employee}",
-        {"message": data},
-        after_commit=True,
-        user=frappe.session.user,
-    )
+    # The employee's own pages refetch the week; if they made the change they also get the
+    # week itself, which their page merges at once.
+    editor = frappe.session.user
+    employee_user = frappe.db.get_value("Employee", employee, "user_id")
+    if employee_user:
+        publish_realtime(
+            f"timesheet_update::{employee}",
+            {"week_key": get_week_dates(start_date)["key"]},
+            after_commit=True,
+            user=employee_user,
+        )
+        if employee_user == editor:
+            publish_realtime(
+                f"timesheet_update::{employee}",
+                {"message": build_timesheet_data(employee, start_date, 1)},
+                after_commit=True,
+                user=editor,
+            )
     # Publishes one member-week, matching get_team_timesheet_data's `members` element,
     # so a listener can swap a single row. This previously sent get_compact_view_data's
     # output, which never contains the key the team page keys its merge on, making every
@@ -578,14 +701,6 @@ def publish_timesheet_update(employee, start_date):
         start_date=get_date_str(start_date),
         by_pass_access_check=True,
     )
-    payload = {
-        "message": member,
-        "employee": employee,
-        "start_date": get_date_str(start_date),
-    }
-    publish_realtime("timesheet_info", payload, after_commit=True, room=get_site_room())
-    publish_realtime("timesheet_info", payload, after_commit=True, user=frappe.session.user)
-
     # The project timesheet groups by project, so it needs the employee's whole week keyed
     # by project - a single member-week would not tell it which project rows to update, nor
     # which to remove when an entry moves off a project.
@@ -594,20 +709,48 @@ def publish_timesheet_update(employee, start_date):
         start_date=get_date_str(start_date),
         by_pass_access_check=True,
     )
-    # The detailed week carries another employee's tasks, hours, leave and approval
-    # status, so the site room - which holds every logged-in client, including ones that
-    # would fail get_project_timesheet_data's only_for - gets an invalidation only.
-    # Authorized viewers reload the week through that checked endpoint. The editor, who is
-    # authorized by virtue of having just written the timesheet, still gets the payload so
-    # their own row swaps in without a round trip.
+    projects = [
+        {"project": entry["project"], "project_name": entry["project_name"]}
+        for entry in project_member["projects"].values()
+    ]
     invalidation = {"employee": employee, "start_date": get_date_str(start_date)}
-    publish_realtime("project_timesheet_info", invalidation, after_commit=True, room=get_site_room())
-    publish_realtime(
-        "project_timesheet_info",
-        {**invalidation, "message": project_member},
-        after_commit=True,
-        user=frappe.session.user,
+    audience = get_realtime_audience(
+        "team_timesheet_pages", employee, {entry["project"] for entry in projects} | set(affected_projects)
     )
+    # An editor who sees the whole employee gets the detailed week, so their view swaps in
+    # without a round trip. Everyone else gets which week changed, with the week's projects
+    # they may see, and refetches it through the checked endpoint.
+    if editor in audience and audience[editor] is None:
+        del audience[editor]
+        publish_realtime("timesheet_info", {**invalidation, "message": member}, after_commit=True, user=editor)
+        publish_realtime(
+            "project_timesheet_info",
+            {**invalidation, "projects": projects, "message": project_member},
+            after_commit=True,
+            user=editor,
+        )
+    for viewer, visible in sorted(audience.items()):
+        publish_realtime("timesheet_info", invalidation, after_commit=True, user=viewer)
+        publish_realtime(
+            "project_timesheet_info",
+            {
+                **invalidation,
+                "projects": [entry for entry in projects if visible is None or entry["project"] in visible],
+            },
+            after_commit=True,
+            user=viewer,
+        )
+
+
+def _touched_projects(doc):
+    """Projects `doc` had or has time on, before and after this change."""
+    return {
+        project
+        for version in (doc, doc.get_doc_before_save())
+        if version
+        for project in (version.get("parent_project"), *(log.get("project") for log in version.get("time_logs") or []))
+        if project
+    }
 
 
 def validate_start_date(doc):

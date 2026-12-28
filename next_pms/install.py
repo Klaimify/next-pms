@@ -2,10 +2,13 @@ import os
 
 from frappe import _, get_app_path, get_doc, read_file
 
+from next_pms.permissions.docperms import apply_permissions
+from next_pms.setup import install as install_customizations
+from next_pms.setup import install_custom_fields
+
 
 def after_install():
-    create_roles()
-    add_project_manager_perm()
+    install_customizations()
     setup_email_template()
     setup_project_threshold_reminder_template()
     create_default_project_phases()
@@ -13,192 +16,28 @@ def after_install():
     create_default_timeline_item_categories()
     create_default_growth_masters()
     create_default_technologies()
-    setup_project_custom_fields()
-    setup_project_target_hours_field()
-    setup_project_tech_stack_field()
-    setup_crm_deal_tech_stack_field()
-    setup_timesheet_rejection_reason_field()
-    setup_timesheet_weekly_rejection_reason_field()
-    setup_timesheet_rejected_hours_field()
-    setup_timesheet_rejected_on_field()
-    setup_leave_rejection_reason_field()
-    setup_task_permissions()
-    setup_todo_permissions()
-    setup_role_permissions()
-    setup_project_permissions_for_managers()
-    setup_time_report_frequency()
-    setup_custom_docperms()
-    grant_project_task_user_allocation_access()
-    restrict_project_cost_fields()
-
-
-def setup_timesheet_rejection_reason_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Timesheet Detail": [
-                {
-                    "fieldname": "custom_rejection_reason",
-                    "fieldtype": "Text Editor",
-                    "label": "Rejection Reason",
-                    "insert_after": "description",
-                    "read_only": 1,
-                    "no_copy": 1,
-                    "module": "Timesheet",
-                },
-            ]
-        }
-    )
-
-
-def setup_timesheet_rejected_hours_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Timesheet Detail": [
-                {
-                    "fieldname": "rejected_hours",
-                    "fieldtype": "Float",
-                    "label": "Rejected Hours",
-                    "insert_after": "hours",
-                    "read_only": 1,
-                    "no_copy": 1,
-                    "module": "Timesheet",
-                },
-            ]
-        }
-    )
-
-
-def setup_timesheet_rejected_on_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Timesheet": [
-                {
-                    "fieldname": "custom_rejected_on",
-                    "fieldtype": "Date",
-                    "label": "Rejected On",
-                    "insert_after": "custom_weekly_approval_status",
-                    "read_only": 1,
-                    "no_copy": 1,
-                    "module": "Timesheet",
-                },
-            ]
-        }
-    )
-
-
-def setup_leave_rejection_reason_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Leave Application": [
-                {
-                    "fieldname": "custom_rejection_reason",
-                    "fieldtype": "Small Text",
-                    "label": "Rejection Reason",
-                    "insert_after": "description",
-                    "depends_on": 'eval:doc.status=="Rejected"',
-                    "read_only": 1,
-                    "no_copy": 1,
-                    "module": "Next PMS",
-                },
-            ]
-        }
-    )
-
-
-def setup_timesheet_weekly_rejection_reason_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Timesheet": [
-                {
-                    "fieldname": "custom_weekly_rejection_reason",
-                    "fieldtype": "Text Editor",
-                    "label": "Weekly Rejection Reason",
-                    "insert_after": "note",
-                    "depends_on": 'eval:doc.custom_weekly_approval_status=="Rejected"',
-                    "read_only": 1,
-                    "no_copy": 1,
-                    "module": "Timesheet",
-                },
-            ]
-        }
-    )
-
-
-def setup_project_target_hours_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Project": [
-                {
-                    "fieldname": "custom_target_hours",
-                    "fieldtype": "Float",
-                    "label": "Target Hours",
-                    "insert_after": "percent_complete",
-                },
-            ]
-        }
-    )
-
-
-def setup_project_tech_stack_field():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Project": [
-                {
-                    "fieldname": "tech_stack",
-                    "fieldtype": "Table MultiSelect",
-                    "label": "Tech Stack",
-                    "options": "Tech Stack Item",
-                    "insert_after": "custom_host",
-                    "mandatory_depends_on": 'eval:doc.__islocal && doc.custom_billing_type !== "Non-Billable"',
-                    "module": "Next Projects",
-                },
-            ]
-        }
-    )
+    create_default_delivery_accelerators()
+    create_default_time_report_frequencies()
+    setup_crm_deal_tech_stack_layout()
+    apply_permissions()
 
 
 def after_app_install(app_name):
     if app_name in ("crm", "frappe_crm_xt"):
-        setup_crm_deal_tech_stack_field()
+        install_custom_fields()
+        setup_crm_deal_tech_stack_layout()
+    elif app_name == "frappe_slack_connector":
+        install_custom_fields()
 
 
-def setup_crm_deal_tech_stack_field():
+def setup_crm_deal_tech_stack_layout():
+    """Show the CRM Deal tech_stack field (from custom_fields.json) in CRM's Data Fields layout."""
     import json
 
     import frappe
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
-    if not frappe.db.exists("DocType", "CRM Deal"):
+    if not frappe.db.exists("DocType", "CRM Fields Layout"):
         return
-
-    create_custom_fields(
-        {
-            "CRM Deal": [
-                {
-                    "fieldname": "tech_stack",
-                    "fieldtype": "Table MultiSelect",
-                    "label": "Tech Stack",
-                    "options": "Tech Stack Item",
-                    "insert_after": "custom_current_host",
-                    "module": "Next Projects",
-                },
-            ]
-        }
-    )
 
     layout_name = "CRM Deal-Data Fields"
     if not frappe.db.exists("CRM Fields Layout", layout_name):
@@ -219,361 +58,9 @@ def setup_crm_deal_tech_stack_field():
             return
 
 
-def setup_time_report_frequency():
-    import frappe
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
-
-    create_custom_fields(
-        {
-            "Project": [
-                {
-                    "fieldname": "custom_time_report_frequency",
-                    "fieldtype": "Link",
-                    "label": "Time Report Frequency",
-                    "options": "Project Time Report Frequency",
-                    "insert_after": "custom_duration",
-                },
-            ]
-        }
-    )
-
-    for frequency in ("Weekly", "Bi-weekly", "Monthly"):
-        if not frappe.db.exists("Project Time Report Frequency", frequency):
-            frappe.get_doc({"doctype": "Project Time Report Frequency", "name": frequency}).insert(
-                ignore_permissions=True
-            )
-
-    make_property_setter("Project", "collect_progress", "hidden", 1, "Check")
-
-
-def setup_project_custom_fields():
-    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-
-    create_custom_fields(
-        {
-            "Project": [
-                {
-                    "fieldname": "custom_lifetime_value_to_date",
-                    "fieldtype": "Currency",
-                    "label": "Lifetime Value To Date",
-                    "insert_after": "gross_margin",
-                    "depends_on": 'eval:doc.custom_billing_type=="Fixed Cost" || doc.custom_billing_type=="Retainer" || doc.custom_billing_type=="Time and Material"',
-                    "options": "custom_currency",
-                    "permlevel": 2,
-                    "read_only": 0,
-                },
-                {
-                    "fieldname": "custom_expected_lifetime_value",
-                    "fieldtype": "Currency",
-                    "label": "Expected Lifetime Value",
-                    "insert_after": "custom_lifetime_value_to_date",
-                    "depends_on": 'eval:doc.custom_billing_type=="Fixed Cost" || doc.custom_billing_type=="Retainer" || doc.custom_billing_type=="Time and Material"',
-                    "options": "custom_currency",
-                    "permlevel": 2,
-                    "read_only": 0,
-                },
-                {
-                    "fieldname": "custom_lifetime_value_vs_billed_amount",
-                    "fieldtype": "Currency",
-                    "label": "Lifetime Value vs Billed Amount",
-                    "insert_after": "custom_expected_lifetime_value",
-                    "depends_on": 'eval:doc.custom_billing_type=="Fixed Cost" || doc.custom_billing_type=="Retainer" || doc.custom_billing_type=="Time and Material"',
-                    "options": "custom_currency",
-                    "permlevel": 2,
-                    "read_only": 0,
-                },
-            ]
-        }
-    )
-
-
-def setup_task_permissions():
-    import frappe
-    from frappe.core.doctype.doctype.doctype import validate_permissions_for_doctype
-    from frappe.permissions import add_permission, setup_custom_perms, update_permission_property
-
-    doctype = "Task"
-    permissions = {"read": 1, "write": 1, "create": 1, "delete": 1}
-
-    for role in ("Projects Manager", "Delivery Manager", "Delivery User"):
-        if not frappe.db.exists("Role", role):
-            continue
-        add_permission(doctype, role, 0)
-        for perm_key, perm_val in permissions.items():
-            update_permission_property(doctype, role, 0, perm_key, perm_val)
-
-    if not frappe.db.exists("Role", "Employee"):
-        return
-
-    setup_custom_perms(doctype)
-    if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": "Employee", "permlevel": 0, "if_owner": 1}):
-        frappe.get_doc(
-            {
-                "doctype": "Custom DocPerm",
-                "parent": doctype,
-                "parenttype": "DocType",
-                "parentfield": "permissions",
-                "role": "Employee",
-                "permlevel": 0,
-                "if_owner": 1,
-                **permissions,
-            }
-        ).insert(ignore_permissions=True)
-        validate_permissions_for_doctype(doctype)
-
-
-def setup_todo_permissions():
-    import frappe
-    from frappe.permissions import add_permission, update_permission_property
-
-    doctype = "ToDo"
-    role = "System Manager"
-    permlevel = 0
-
-    if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": permlevel}):
-        add_permission(doctype, role, permlevel)
-
-    update_permission_property(doctype, role, permlevel, "delete", 1)
-
-
-def setup_role_permissions():
-    """Let Delivery Manager pick roles in the System Configuration settings, and let the
-    allocation managers beyond Projects Manager pick a customer in the allocation dialogs."""
-    import frappe
-    from frappe.permissions import add_permission, update_permission_property
-
-    permlevel = 0
-    for doctype, role in (
-        ("Role", "Delivery Manager"),
-        ("Customer", "Delivery Manager"),
-        ("Customer", "System Manager"),
-    ):
-        if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": permlevel}):
-            add_permission(doctype, role, permlevel)
-
-        update_permission_property(doctype, role, permlevel, "select", 1)
-
-
-def setup_project_permissions_for_managers():
-    """Give System Manager and Delivery Manager full read/write on Project, including the
-    financial permlevels, so the project list and detail pages they can open return data."""
-    import frappe
-    from frappe.permissions import add_permission, update_permission_property
-
-    doctype = "Project"
-    base_permissions = {"read": 1, "write": 1, "create": 1, "select": 1, "report": 1, "export": 1, "share": 1}
-    field_permissions = {"read": 1, "write": 1}
-
-    for role, permlevels in (("System Manager", (0, 1, 2, 3)), ("Delivery Manager", (0, 1, 2))):
-        for permlevel in permlevels:
-            if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": permlevel}):
-                add_permission(doctype, role, permlevel)
-            for perm_key, perm_val in (base_permissions if permlevel == 0 else field_permissions).items():
-                update_permission_property(doctype, role, permlevel, perm_key, perm_val)
-
-
-PROJECT_COST_FIELDS = (
-    "estimated_costing",
-    "total_costing_amount",
-    "total_purchase_cost",
-    "total_sales_amount",
-    "total_billable_amount",
-    "gross_margin",
-    "per_gross_margin",
-)
-
-
-def grant_project_task_user_allocation_access() -> None:
-    """Let Project Task User manage allocations: write on Project (an allocation is saved against
-    its project) and full access to Resource Allocation, both at permlevel 0 only."""
-    import frappe
-    from frappe.permissions import add_permission, update_permission_property
-
-    if not frappe.db.exists("Role", "Project Task User"):
-        return
-
-    for doctype, ptypes in (
-        ("Project", ("select", "read", "write")),
-        ("Resource Allocation", ("select", "read", "write", "create", "delete")),
-    ):
-        if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": "Project Task User", "permlevel": 0}):
-            add_permission(doctype, "Project Task User", 0)
-        for ptype in ptypes:
-            update_permission_property(doctype, "Project Task User", 0, ptype, 1)
-
-
-def restrict_project_cost_fields() -> None:
-    """Move the standard Project costing and billing fields to the financial permlevel (2), so
-    roles without read access to it cannot see them on the form or through the REST API."""
-    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
-
-    for fieldname in PROJECT_COST_FIELDS:
-        make_property_setter("Project", fieldname, "permlevel", 2, "Int", validate_fields_for_doctype=False)
-
-
-CUSTOM_DOCPERMS: tuple[tuple[str, str, int, int, tuple[str, ...]], ...] = (
-    # (doctype, role, permlevel, if_owner, granted permission types)
-    ("Project", "Desk User", 1, 0, ("read", "export")),
-    ("Project", "Employee", 0, 1, ("select", "read", "create", "export")),
-    (
-        "Project",
-        "Projects Manager",
-        0,
-        0,
-        ("select", "read", "write", "create", "delete", "report", "export", "import", "share", "print", "email"),
-    ),
-    ("Project", "Projects Manager", 1, 0, ("read", "write", "export")),
-    ("Project", "Projects Manager", 2, 0, ("read", "write", "export")),
-    ("Project", "Projects User", 0, 0, ("read", "write", "create", "delete", "report", "share", "print", "email")),
-    ("Project", "Projects User", 1, 0, ("read", "export")),
-    ("Project", "Projects User", 2, 0, ("read", "write", "export")),
-    (
-        "Project",
-        "Timesheet Manager",
-        0,
-        0,
-        ("select", "read", "write", "create", "delete", "report", "export", "import", "share", "print", "email"),
-    ),
-    ("Project", "Timesheet Manager", 1, 0, ("read", "write", "export")),
-    ("Project", "Timesheet Manager", 2, 0, ("read", "write", "export")),
-    ("Project", "Timesheet User", 0, 0, ("read",)),
-    ("Project", "Timesheet User", 1, 0, ("read", "export")),
-    ("Project", "Timesheet User", 2, 0, ("read", "export")),
-    ("Project", "Project Task User", 0, 0, ("select", "read", "write")),
-    ("Resource Allocation", "Project Task User", 0, 0, ("select", "read", "write", "create", "delete")),
-    ("Task", "Employee", 0, 0, ("read", "write", "create")),
-    ("Task", "Project Task User", 0, 0, ("select", "read", "write", "create")),
-    (
-        "Task",
-        "Projects Manager",
-        0,
-        0,
-        ("select", "read", "write", "create", "delete", "report", "export", "import", "share"),
-    ),
-    ("Task", "Projects Manager", 1, 0, ("read", "write", "export")),
-    (
-        "Task",
-        "Projects User",
-        0,
-        0,
-        ("select", "read", "write", "create", "delete", "report", "share", "print", "email"),
-    ),
-    ("Task", "Projects User", 1, 0, ("read", "write", "export")),
-    (
-        "Timesheet",
-        "Accounts User",
-        0,
-        0,
-        ("read", "write", "create", "delete", "submit", "cancel", "amend", "report", "email"),
-    ),
-    ("Timesheet", "Accounts User", 1, 0, ("read", "write")),
-    ("Timesheet", "Employee", 0, 0, ("read", "write", "create", "delete")),
-    (
-        "Timesheet",
-        "HR User",
-        0,
-        0,
-        (
-            "read",
-            "write",
-            "create",
-            "delete",
-            "submit",
-            "cancel",
-            "amend",
-            "report",
-            "export",
-            "share",
-            "print",
-            "email",
-        ),
-    ),
-    ("Timesheet", "Projects Manager", 0, 0, ("submit",)),
-    ("Timesheet", "Projects Manager", 1, 0, ("read", "write", "export")),
-    (
-        "Timesheet",
-        "Projects User",
-        0,
-        0,
-        ("read", "write", "create", "delete", "submit", "cancel", "amend", "report", "share", "print", "email"),
-    ),
-    ("Timesheet", "Projects User", 1, 0, ("read", "write", "export")),
-)
-
-
-def setup_custom_docperms() -> None:
-    """Create the Project / Task / Timesheet role permissions previously shipped as the
-    Custom DocPerm fixture. A rule is inserted only when no Custom DocPerm exists for its
-    doctype, role, permlevel and if_owner combination. Existing rules are left untouched,
-    except a row that is still an unchanged copy of the doctype's standard permission,
-    which gets the grants."""
-    import frappe
-    from frappe.core.doctype.doctype.doctype import validate_permissions_for_doctype
-    from frappe.permissions import setup_custom_perms, std_rights
-
-    existing_roles = set(frappe.get_all("Role", pluck="name"))
-    touched_doctypes = set()
-
-    for doctype, role, permlevel, if_owner, ptypes in CUSTOM_DOCPERMS:
-        if role not in existing_roles:
-            continue
-
-        setup_custom_perms(doctype)
-        rule = {"parent": doctype, "role": role, "permlevel": permlevel, "if_owner": if_owner}
-        existing = frappe.db.get_value("Custom DocPerm", rule, ["name", *std_rights], as_dict=True)
-        if existing:
-            if is_standard_copy(existing, rule, std_rights):
-                frappe.db.set_value("Custom DocPerm", existing.name, dict.fromkeys(ptypes, 1))
-                touched_doctypes.add(doctype)
-            continue
-
-        # ignore_permissions: runs from install/patch context as Administrator to seed role permissions
-        frappe.get_doc(
-            {
-                "doctype": "Custom DocPerm",
-                "parent": doctype,
-                "parenttype": "DocType",
-                "parentfield": "permissions",
-                "role": role,
-                "permlevel": permlevel,
-                "if_owner": if_owner,
-                **dict.fromkeys(ptypes, 1),
-            }
-        ).insert(ignore_permissions=True)
-        touched_doctypes.add(doctype)
-
-    for doctype in touched_doctypes:
-        validate_permissions_for_doctype(doctype)
-
-
-def is_standard_copy(custom_perm, rule, std_rights) -> bool:
-    import frappe
-    from frappe.utils import cint
-
-    standard = frappe.db.get_value("DocPerm", rule, std_rights, as_dict=True)
-    return bool(standard) and all(cint(custom_perm[r]) == cint(standard[r]) for r in std_rights)
-
-
-def add_project_manager_perm():
-    from frappe.permissions import add_permission, update_permission_property
-
-    role = "Projects Manager"
-    doctype = "Timesheet"
-    perm_level = 0
-    permissions = {
-        perm_level: {
-            "create": 0,
-            "read": 0,
-            "delete": 0,
-            "write": 0,
-            "export": 0,
-            "submit": 1,
-        }
-    }
-    add_permission(doctype, role, perm_level)
-    for perm_key, perm_val in permissions[perm_level].items():
-        update_permission_property(doctype, role, perm_level, perm_key, perm_val)
+def create_default_time_report_frequencies():
+    frequencies = ("Weekly", "Bi-weekly", "Monthly")
+    _insert_masters("Project Time Report Frequency", [{"name": name} for name in frequencies])
 
 
 def setup_email_template():
@@ -649,16 +136,6 @@ def create_docs(records: list):
         get_doc(doc).insert(ignore_permissions=True, ignore_mandatory=True, ignore_if_duplicate=True)
 
 
-def create_roles():
-    import frappe
-
-    roles = ["Timesheet Manager", "Timesheet User", "Project Task User"]
-
-    for role in roles:
-        role = frappe.get_doc({"doctype": "Role", "role_name": role, "is_custom": 1})
-        role.insert(ignore_permissions=True, ignore_if_duplicate=True)
-
-
 def create_default_project_phases():
     import frappe
 
@@ -692,6 +169,11 @@ def create_default_risk_masters():
 def create_default_technologies():
     technologies = ("WordPress VIP", "Drupal", "AEM", "Next.js", "Frappe")
     _insert_masters("Technology", [{"name": name, "technology_name": name} for name in technologies])
+
+
+def create_default_delivery_accelerators():
+    accelerators = ("Figma-to-FSE pipeline", "FE pipeline", "Garuda", "Training Videos")
+    _insert_masters("Delivery Accelerator", [{"name": name, "accelerator_name": name} for name in accelerators])
 
 
 def create_default_timeline_item_categories():

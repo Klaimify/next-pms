@@ -6,8 +6,10 @@ import { NavigationPage } from "../../pageObjects/navigationPage";
 const EMPLOYEE_TARGETS = [
   "Timesheet - Personal",
   "Allocations - Team",
-  "Allocations - project",
+  "Allocations - Project",
   "Tasks",
+  // Listed once the site has release notes cached.
+  "What's new",
 ];
 
 const sorted = (list) => [...list].sort();
@@ -31,8 +33,8 @@ test.describe("Employee: Global search", () => {
     );
 
     expect(sorted(await nav.searchFor("Allocations"))).toEqual([
+      "Allocations - Project",
       "Allocations - Team",
-      "Allocations - project",
     ]);
     await nav.searchFor("zzz-no-such-page");
     await expect(nav.noSearchResults).toBeVisible();
@@ -66,17 +68,14 @@ test.describe("Employee: Global search", () => {
       "Timesheet - Personal",
     ]);
 
-    // The manager holds Projects Manager and Timesheet Manager.
+    // The manager holds Projects Manager.
     const context = await signedInAsRole(browser, "manager");
     try {
       const manager = new NavigationPage(await context.newPage());
       await manager.goto("/timesheet");
       await manager.openSearch();
       const found = async (query) => sorted(await manager.searchFor(query));
-      expect(await found("Dashboard")).toEqual([
-        "Dashboard - Leadership",
-        "Dashboard - Manager",
-      ]);
+      expect(await found("Dashboard")).toEqual(["Dashboard - Manager"]);
       expect(await found("Timesheet")).toEqual([
         "Timesheet - Personal",
         "Timesheet - Projects",
@@ -87,8 +86,8 @@ test.describe("Employee: Global search", () => {
         "Timesheet - Projects",
       ]);
       expect(await found("Allocations")).toEqual([
+        "Allocations - Project",
         "Allocations - Team",
-        "Allocations - project",
       ]);
     } finally {
       await context.close();

@@ -35,7 +35,7 @@ json-files
 # scripts
 next_pms/scripts
 
-# Per-issue planning docs (see CLAUDE.md §1) — never committed
+# Per-issue planning docs — never committed
 plan.md
 plan_*.md
 plan_issue_*.md
@@ -48,22 +48,19 @@ scripts/seed_project_timesheet_perf.py
 scripts/bench_project_timesheet.py
 scripts/bench_project_timesheet_http.py
 
-# Claude Code local-only files (permissions etc); skills/ is committed
-.claude/settings.local.json
-
-# Stray local clones of skill source repos (refresh procedure lives in .claude/skills/README.md)
-/advanced-react/
-/anthropic-skills/
+# Local LLM tooling files. Shared agent skills live in .agents/skills (pinned in
+# skills-lock.json). The .claude/skills links to them stay local: the Frappe Cloud
+# marketplace audit fails on symlinks in the repo.
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/release-notes-pms/
+CLAUDE.local.md
 
 # Stray yarn.lock at repo root — not part of the build (npm workspaces)
 /yarn.lock
 
 tsconfig.tsbuildinfo
 
-/.agents
-
-CLAUDE.local.md
-
-# Help motion output and each developer's site URL
-.motion-out/
-.claude/help-motions/config.local.json
+# Local site seed/cleanup scripts
+/scripts/

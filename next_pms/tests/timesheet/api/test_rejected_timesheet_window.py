@@ -6,7 +6,7 @@ from erpnext import get_default_company
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, get_first_day_of_week, getdate, today
 
-from next_pms.install import setup_timesheet_rejected_on_field
+from next_pms.setup import install_custom_fields
 from next_pms.tests.utils import make_employee
 from next_pms.timesheet.api.project import get_project_timesheet_data
 from next_pms.timesheet.api.team import (
@@ -23,7 +23,7 @@ from next_pms.timesheet.doc_events.timesheet import get_date_access, get_date_re
 MANAGER_USER = "rejected-window-test-manager@example.com"
 EMPLOYEE_USER = "rejected-window-test-employee@example.com"
 OTHER_EMPLOYEE_USER = "rejected-window-test-other@example.com"
-MANAGER_ROLES = ["Projects Manager", "Timesheet Manager"]
+MANAGER_ROLES = ["Projects Manager"]
 
 PROJECT_A = "Rejected Window Test Project A"
 PROJECT_B = "Rejected Window Test Project B"
@@ -56,7 +56,7 @@ class TestRejectedTimesheetWindow(IntegrationTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        setup_timesheet_rejected_on_field()
+        install_custom_fields()
         company = get_default_company()
 
         cls.previous_first_day = frappe.db.get_default("first_day_of_the_week")
@@ -74,6 +74,10 @@ class TestRejectedTimesheetWindow(IntegrationTestCase):
 
         cls.project_a = cls.make_project(PROJECT_A, company)
         cls.project_b = cls.make_project(PROJECT_B, company)
+        for project in (cls.project_a, cls.project_b):
+            frappe.share.add_docshare(
+                "Project", project, EMPLOYEE_USER, read=1, flags={"ignore_share_permission": True}
+            )
         cls.task_a1 = cls.make_task(TASK_A1, cls.project_a)
         cls.task_a2 = cls.make_task(TASK_A2, cls.project_a)
         cls.task_b1 = cls.make_task(TASK_B1, cls.project_b)
@@ -310,6 +314,51 @@ class TestRejectedTimesheetWindow(IntegrationTestCase):
         self.log_as_employee(self.old_day, self.task_a2)
         with self.assertRaisesRegex(frappe.ValidationError, "Backdated time entries are not allowed"):
             self.log_as_employee(self.other_old_day, self.task_a2)
+
+    # -- a manager editing the employee's time ---------------------------------
+
+    def log_as_manager(self, date, task, hours=1, description="Correction"):
+        frappe.set_user(MANAGER_USER)
+        try:
+            save_timesheet(date=str(date), description=description, task=task, hours=hours, employee=self.employee)
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_manager_logs_for_the_employee_inside_the_manager_limit_only(self):
+        inside_manager_limit = add_days(self.today, -(EMPLOYEE_DAYS + 2))
+        with self.assertRaisesRegex(frappe.ValidationError, "Backdated time entries are not allowed"):
+            self.log_as_employee(inside_manager_limit, self.task_a2)
+        self.log_as_manager(inside_manager_limit, self.task_a2)
+        self.assertIsNotNone(self.parent(inside_manager_limit))
+
+        with self.assertRaisesRegex(frappe.ValidationError, "Backdated time entries are not allowed"):
+            self.log_as_manager(add_days(self.today, -(MANAGER_DAYS + 1)), self.task_a2)
+
+    def test_manager_can_log_the_correction_on_a_rejected_day_past_the_limit(self):
+        self.log_as_manager(self.old_day, self.task_a2)
+        self.assertIsNotNone(self.correction_row(self.old_day))
+
+    def test_manager_is_refused_for_other_old_days(self):
+        with self.assertRaisesRegex(frappe.ValidationError, "Backdated time entries are not allowed"):
+            self.log_as_manager(self.other_old_day, self.task_a2)
+
+    def test_manager_cannot_change_or_remove_rejected_rows(self):
+        self.log_as_employee(self.old_day, self.task_a2)
+        parent = self.parent(self.old_day).name
+        rejected = frappe.db.get_value("Timesheet Detail", {"parent": parent, "rejected_hours": [">", 0]}, "name")
+
+        frappe.set_user(MANAGER_USER)
+        with self.assertRaisesRegex(frappe.ValidationError, "Rejected time entries cannot be changed"):
+            update_timesheet_detail(
+                name=rejected,
+                parent=parent,
+                hours=8,
+                description="Rewritten",
+                task=self.task_a1,
+                date=str(self.old_day),
+            )
+        with self.assertRaisesRegex(frappe.ValidationError, "Rejected time entries cannot be changed"):
+            delete_time_entry(parent=parent, name=rejected)
 
     def test_window_counts_working_days_and_then_closes(self):
         self.rejected_on(self.old_day, WINDOW_DAYS)

@@ -15,6 +15,10 @@ from next_pms.tests import TestNextPms
 
 class TestPmReport(TestNextPms):
     def setUp(self):
+        # Report generation needs the Slack channel field, which exists only with frappe_slack_connector.
+        if not frappe.get_meta("Project").has_field("custom_slack_channel_slug"):
+            self.skipTest("frappe_slack_connector is not installed")
+
         super().setUp()
 
         self.test_timesheets = []
@@ -222,6 +226,21 @@ class TestPmReport(TestNextPms):
             self.assertEqual(run_id, "mock-run-id-123")
             self.assertEqual(status, "Generating")
 
+    def test_projects_user_cannot_generate_or_resync_reports(self):
+        user = "pm-report-projects-user@example.com"
+        frappe.set_user("Administrator")
+        if not frappe.db.exists("User", user):
+            frappe.get_doc({"doctype": "User", "email": user, "first_name": "PM Report Projects User"}).insert(
+                ignore_permissions=True
+            )
+        frappe.get_doc("User", user).add_roles("Projects User")
+        self.login_as_user(user)
+
+        with self.assertRaises(frappe.PermissionError):
+            generate_pm_report(self.project_name, "2026-06-01", "2026-06-15")
+        with self.assertRaises(frappe.PermissionError):
+            resync_report(self.project_name, "any-run")
+
     # ------------------------------------------------------------------ #
     # generate_pm_report — validation guards
     # ------------------------------------------------------------------ #
@@ -411,42 +430,44 @@ class TestPmReport(TestNextPms):
         ).insert(ignore_permissions=True)
         self.test_tasks.append(non_billable_task.name)
 
-        self._create_test_timesheet(
-            [
-                {
-                    "task": billable_task.name,
-                    "project": self.project_name,
-                    "hours": 5.0,
-                    "from_time": "2026-06-05 09:00:00",
-                    "to_time": "2026-06-05 14:00:00",
-                    "is_billable": 1,
-                },
-                {
-                    "task": billable_task.name,
-                    "project": self.project_name,
-                    "hours": 3.0,
-                    "from_time": "2026-06-06 09:00:00",
-                    "to_time": "2026-06-06 12:00:00",
-                    "is_billable": 1,
-                },
-                {
-                    "task": non_billable_task.name,
-                    "project": self.project_name,
-                    "hours": 4.0,
-                    "from_time": "2026-06-05 14:00:00",
-                    "to_time": "2026-06-05 18:00:00",
-                    "is_billable": 0,
-                },
-                {
-                    "task": billable_task.name,
-                    "project": self.project_name,
-                    "hours": 2.0,
-                    "from_time": "2026-05-20 09:00:00",
-                    "to_time": "2026-05-20 11:00:00",
-                    "is_billable": 1,
-                },
-            ]
-        )
+        by_day = {}
+        for log in [
+            {
+                "task": billable_task.name,
+                "project": self.project_name,
+                "hours": 5.0,
+                "from_time": "2026-06-05 09:00:00",
+                "to_time": "2026-06-05 14:00:00",
+                "is_billable": 1,
+            },
+            {
+                "task": billable_task.name,
+                "project": self.project_name,
+                "hours": 3.0,
+                "from_time": "2026-06-06 09:00:00",
+                "to_time": "2026-06-06 12:00:00",
+                "is_billable": 1,
+            },
+            {
+                "task": non_billable_task.name,
+                "project": self.project_name,
+                "hours": 4.0,
+                "from_time": "2026-06-05 14:00:00",
+                "to_time": "2026-06-05 18:00:00",
+                "is_billable": 0,
+            },
+            {
+                "task": billable_task.name,
+                "project": self.project_name,
+                "hours": 2.0,
+                "from_time": "2026-05-20 09:00:00",
+                "to_time": "2026-05-20 11:00:00",
+                "is_billable": 1,
+            },
+        ]:
+            by_day.setdefault(log["from_time"][:10], []).append(log)
+        for logs in by_day.values():
+            self._create_test_timesheet(logs)
 
         breakdown = get_hours_breakdown(self.project_name, "2026-06-01", "2026-06-15")
 
@@ -462,12 +483,13 @@ class TestPmReport(TestNextPms):
                 "doctype": "Task",
                 "subject": "Changed To Non-Billable Task",
                 "project": self.project_name,
-                "custom_is_billable": 0,
             }
         ).insert(ignore_permissions=True)
         self.test_tasks.append(task.name)
+        # The entry is logged while the task is billable; the task is changed afterwards.
+        task.db_set("custom_is_billable", 1)
 
-        self._create_test_timesheet(
+        timesheet = self._create_test_timesheet(
             [
                 {
                     "task": task.name,
@@ -475,10 +497,13 @@ class TestPmReport(TestNextPms):
                     "hours": 3.0,
                     "from_time": "2026-06-05 09:00:00",
                     "to_time": "2026-06-05 12:00:00",
-                    "is_billable": 1,
                 }
             ]
         )
+        self.assertEqual(len(get_hours_breakdown(self.project_name, "2026-06-01", "2026-06-15")), 1)
+        task.db_set("custom_is_billable", 0)
+        self.assertEqual(frappe.db.get_value("Timesheet Detail", timesheet.time_logs[0].name, "is_billable"), 1)
+        self.assertEqual(frappe.db.get_value("Task", task.name, "custom_is_billable"), 0)
 
         breakdown = get_hours_breakdown(self.project_name, "2026-06-01", "2026-06-15")
         self.assertEqual(breakdown, [])
