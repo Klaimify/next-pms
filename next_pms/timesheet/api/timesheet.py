@@ -173,6 +173,9 @@ def get_timesheet_data(
     # Every role that opens the Team or Project timesheet reaches this endpoint from there to
     # review a week, so gating it behind a narrower set would break that review.
     apply_role_permission_for_doctype(TIMESHEET_REVIEWER_ROLES, "Employee", "read", employee)
+    # Checked here, not inside build_timesheet_data, which the realtime publisher also runs.
+    if employee and not employee_has_higher_access(employee, "read"):
+        frappe.throw(_("You are not authorized to perform this action."), frappe.PermissionError)
     return build_timesheet_data(
         employee=employee,
         start_date=start_date,
@@ -713,7 +716,6 @@ def get_timesheet(dates: list, employee: str, search: str | None = None, parsed_
     return [data, total_hours]
 
 
-@validate_current_employee(ptype="read")
 def get_timesheet_state(employee: str, start_date: str, end_date: str):
     status = frappe.db.get_value(
         "Timesheet",
