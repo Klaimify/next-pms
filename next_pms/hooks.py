@@ -4,7 +4,7 @@ app_publisher = "rtCamp"
 app_description = "Simplified Project Management System"
 app_email = "frappe@rtcamp.com"
 app_license = "GNU AFFERO GENERAL PUBLIC LICENSE (v3)"
-required_apps = ["frappe/erpnext", "frappe/hrms", "rtCamp/frappe_comment_xt"]
+required_apps = ["frappe/erpnext", "frappe/hrms"]
 
 
 # Includes in <head>
@@ -133,47 +133,19 @@ after_app_install = "next_pms.install.after_app_install"
 # Permissions evaluated in scripted ways
 
 
+permission_query_conditions = {
+    "Timesheet": "next_pms.timesheet.permission.get_permission_query_conditions",
+    "Project": "next_pms.permissions.project.get_permission_query_conditions",
+    "NextPMS Notifications": "next_pms.next_pms.doctype.nextpms_notifications.nextpms_notifications.get_permission_query_conditions",
+}
+
 has_permission = {
-    "Risk": "next_pms.next_pms.doctype.risk.risk.has_permission",
+    "Timesheet": "next_pms.timesheet.permission.has_permission",
+    "Project": "next_pms.permissions.project.has_permission",
+    "NextPMS Notifications": "next_pms.next_pms.doctype.nextpms_notifications.nextpms_notifications.has_permission",
     "Resource Allocation": "next_pms.resource_management.doctype.resource_allocation.resource_allocation.has_permission",
     "PMS Growth Initiative": "next_pms.next_pms.doctype.pms_growth_initiative.pms_growth_initiative.has_permission",
 }
-
-
-fixtures = [
-    {
-        "dt": "Property Setter",
-        "filters": [
-            [
-                "module",
-                "in",
-                [
-                    "Next PMS",
-                    "Project Currency",
-                    "Timesheet",
-                    "Resource Management",
-                    "Next Projects",
-                ],
-            ]
-        ],
-    },
-    {
-        "dt": "Custom Field",
-        "filters": [
-            [
-                "module",
-                "in",
-                [
-                    "Next PMS",
-                    "Project Currency",
-                    "Timesheet",
-                    "Resource Management",
-                    "Next Projects",
-                ],
-            ]
-        ],
-    },
-]
 
 
 # DocType Class
@@ -201,6 +173,7 @@ scheduler_events = {
         "next_pms.timesheet.tasks.send_weekly_reminder.send_reminder",
         "next_pms.resource_management.tasks.no_allocation_reminder.send_reminder",
         "next_pms.next_pms.notifications.send_review_reminders",
+        "next_pms.tasks.employee_salary.update_employee_salaries",
     ],
     "weekly": [
         "next_pms.project_currency.tasks.reminde_project_threshold.send_reminder_mail",
@@ -214,7 +187,12 @@ before_tests = "next_pms.tests.setup"
 
 after_install = "next_pms.install.after_install"
 
-after_migrate = ["next_pms.api.whats_new.refresh_releases"]
+# Custom Fields and Property Setters live in next_pms/setup/*.json, not in fixtures.
+after_migrate = [
+    "next_pms.setup.install",
+    "next_pms.api.whats_new.refresh_releases",
+    "next_pms.after_migrate.migrate_indexes",
+]
 
 persistent_cache_keys = ["next_pms:whats_new:*"]
 
@@ -236,11 +214,13 @@ doc_events = {
             "next_pms.resource_management.doctype.resource_allocation.resource_allocation.clear_cache",
         ],
     },
+    "Timesheet Detail": {"before_validate": "next_pms.timesheet.doc_events.timesheet.refuse_direct_row"},
     "Task": {
         "after_insert": "next_pms.project_currency.doc_events.task.after_insert",
         "validate": "next_pms.project_currency.doc_events.task.validate",
     },
     "Leave Application": {
+        "validate": "next_pms.timesheet.doc_events.leave_application.validate",
         "after_insert": "next_pms.next_pms.notifications.leave_application_after_insert",
         "on_update": [
             "next_pms.resource_management.doctype.resource_allocation.resource_allocation.clear_cache",
@@ -300,6 +280,9 @@ doc_events = {
     "Resource Allocation": {
         "after_insert": "next_pms.next_pms.notifications.ai_allocation_after_insert",
     },
+    "CRM Deal": {
+        "on_update": "next_pms.resource_management.doc_events.crm_deal.on_update",
+    },
     "Risk": {
         "on_update": [
             "next_pms.next_pms.notifications.risk_on_update",
@@ -315,19 +298,18 @@ doc_events = {
     "Project Status Update": {
         "on_update": "next_pms.next_pms.notifications.project_status_update_on_update",
     },
-    "Customer Feedback": {
-        "on_submit": "next_pms.next_pms.notifications.customer_feedback_on_submit",
-    },
     "ToDo": {
         "validate": "next_pms.next_projects.doc_events.todo.validate",
         "on_trash": "next_pms.next_projects.doc_events.todo.on_trash",
     },
     "Customer": {"validate": "next_pms.resource_management.doc_events.customer.validate_abbr"},
+    "User": {"validate": "next_pms.permissions.doc_events.user.validate"},
     "Employee": {
+        "before_save": "next_pms.next_pms.doc_events.employee.before_save",
         "on_update": [
             "next_pms.timesheet.doc_events.employee.on_update",
             "next_pms.next_projects.doc_events.employee.on_update",
-        ]
+        ],
     },
     "Employee Promotion": {
         "on_submit": "next_pms.next_projects.doc_events.employee_promotion.on_submit",

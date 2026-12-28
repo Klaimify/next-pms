@@ -18,7 +18,8 @@ export class ProjectDetailsPage {
       name: "Cancel",
       exact: true,
     });
-    this.openInDesk = page.getByRole("button", { name: "Open in Desk" });
+    // A frappe-ui Button with an href renders as a link.
+    this.openInDesk = page.getByRole("link", { name: "Open in Desk" });
     this.addMemberButton = page.getByRole("button", { name: "Add member" });
     this.addCustomerButton = page.getByRole("button", { name: "Add customer" });
     this.membersDialog = page.getByRole("dialog", { name: "Add members" });
@@ -85,9 +86,26 @@ export class ProjectDetailsPage {
     await this.page.getByRole("option", { name }).first().click();
   }
 
+  /** Types `name` into a person picker and returns its options once the lookup has answered. */
+  async searchPerson(combobox, name) {
+    await combobox.click();
+    const lookup = this.page.waitForResponse(
+      (res) =>
+        res.url().includes("get_employee_list") &&
+        res.url().includes("employee_name"),
+    );
+    await this.page.keyboard.type(name);
+    await lookup;
+    return this.page.getByRole("option");
+  }
+
   /** Clicks Add or Remove on the one row the dialog's search narrows to. */
   async toggleInDialog(dialog, search, name, action) {
-    await dialog.getByRole("textbox").first().fill(search);
+    await dialog
+      .getByRole("searchbox")
+      .or(dialog.getByRole("textbox"))
+      .first()
+      .fill(search);
     await dialog.getByText(name).first().waitFor();
     await dialog
       .getByRole("button", { name: action, exact: true })

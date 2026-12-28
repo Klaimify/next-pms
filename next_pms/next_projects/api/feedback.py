@@ -2,14 +2,13 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe import _, enqueue, only_for
+from frappe import _, enqueue
 from frappe.desk.notifications import extract_mentions
 from frappe.query_builder import DocType, Order
 from frappe.utils import cint, getdate, strip_html_tags
 from frappe.utils.user import get_user_fullname
 
 from next_pms.next_projects.api.constant import (
-    ALLOWED_ROLES,
     DEFAULT_STAR_MAX,
     RATING_FIELDS,
     RESOURCE_RATING_FIELDS,
@@ -22,17 +21,7 @@ from next_pms.next_projects.api.utils import (
     get_employee_image_map,
     get_user_details_map,
 )
-
-
-def is_customer_feedback_available() -> bool:
-    """Whether the rtcamp Customer Feedback module is available on this site."""
-    return "rtcamp" in frappe.get_installed_apps()
-
-
-def ensure_customer_feedback_available():
-    """Guard: refuse to run unless the rtcamp Customer Feedback module is installed."""
-    if not is_customer_feedback_available():
-        frappe.throw(_("Customer Feedback module (rtcamp) is not installed"))
+from next_pms.permissions.capabilities import require_capability
 
 
 def _mean(values: list) -> float | None:
@@ -41,21 +30,6 @@ def _mean(values: list) -> float | None:
     if not nums:
         return None
     return sum(nums) / len(nums)
-
-
-@frappe.whitelist(methods=["GET"])
-@frappe.read_only()
-def get_customer_feedback_availability():
-    """Report whether the Customer Feedback feature can be used on this site.
-
-    Lets the frontend decide whether to render the dashboards without triggering a guard
-    error on the data endpoints.
-
-    Returns:
-        dict: ``{ available: bool }`` — ``True`` when the rtcamp app is installed.
-    """
-    only_for(ALLOWED_ROLES, message=True)
-    return {"available": is_customer_feedback_available()}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -78,8 +52,7 @@ def get_project_feedback_timeline(
         where ``score`` is an int 0-100 (or ``None`` when pending) and ``feedback_id`` is
         the Customer Feedback name to pass to ``get_project_feedback_breakdown``.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     if not project:
         frappe.throw(_("Project is required"))
     if not frappe.db.exists("Project", project):
@@ -144,8 +117,7 @@ def get_project_feedback_breakdown(feedback_name: str):
         where ``ratings`` is a list of ``{ fieldname, label, value, percent, stars,
         star_max }`` and ``responses`` a list of ``{ fieldname, label, answer }``.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
 
     rating_fields = RATING_FIELDS["Project"]
     text_fields = TEXT_FIELDS["Project"]
@@ -214,8 +186,7 @@ def get_team_feedback_list(project: str, start: int = 0, limit: int = 20):
         (``feedback_by``) avatar image. ``average`` is on the star scale (e.g. 2.8 of 4);
         the raw rating columns are not exposed.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     if not project:
         frappe.throw(_("Project is required"))
     if not frappe.db.exists("Project", project):
@@ -303,8 +274,7 @@ def get_team_feedback_breakdown(feedback_name: str):
         image, and ``ratings`` is a list of ``{ fieldname, label, fieldtype, value, stars,
         star_max, percent }``.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
 
     evaluation_type = frappe.db.get_value("Customer Feedback", feedback_name, "evaluation_type")
     if not evaluation_type:
@@ -368,7 +338,9 @@ def get_feedback_comments(feedback: str):
     """Threaded comments for a Customer Feedback record.
 
     Comments are stored as Comment documents referencing the feedback; a reply
-    links to its parent through custom_reply_to. Deleting a comment blanks its
+    links to its parent through custom_reply_to. That field comes from the
+    optional frappe_comment_xt app: without it every comment is a root and
+    replies are refused (see has_comment_replies). Deleting a comment blanks its
     content, so a blank comment is a soft-delete tombstone: it stays in the
     thread to keep its replies anchored and is returned with deleted set.
 
@@ -380,8 +352,7 @@ def get_feedback_comments(feedback: str):
         user_full_name, user_image, comment, reply_to, created_at, modified_at,
         edited, deleted, deleted_at, reply_count and nested replies.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     ensure_feedback_exists(feedback)
     return get_feedback_comment_tree(feedback)
 
@@ -398,18 +369,20 @@ def add_comment_to_feedback(feedback: str, comment: str, project: str, reply_to:
         feedback: Customer Feedback name to comment on.
         comment: Comment body (HTML).
         project: Project the commenter is viewing, used for mention deep-links.
-        reply_to: Name of the parent comment when posting a reply.
+        reply_to: Name of the parent comment when posting a reply. Refused when
+            the site has no Comment.custom_reply_to (see has_comment_replies).
 
     Returns:
         list[dict]: The refreshed comment tree, as in get_feedback_comments.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     ensure_feedback_exists(feedback)
     ensure_feedback_belongs_to_project(feedback, project)
     if is_blank(comment):
         frappe.throw(_("Comment cannot be empty"))
     if reply_to:
+        if not has_comment_replies():
+            frappe.throw(_("Replies are not available on this site"))
         parent = frappe.db.get_value(
             "Comment", reply_to, ["comment_type", "reference_doctype", "reference_name"], as_dict=True
         )
@@ -421,18 +394,17 @@ def add_comment_to_feedback(feedback: str, comment: str, project: str, reply_to:
         ):
             frappe.throw(_("Parent comment {0} not found").format(reply_to))
 
-    frappe.get_doc(
-        {
-            "doctype": "Comment",
-            "comment_type": "Comment",
-            "reference_doctype": "Customer Feedback",
-            "reference_name": feedback,
-            "content": comment.replace(' data-type="mention"', ""),
-            "comment_email": frappe.session.user,
-            "comment_by": get_user_fullname(frappe.session.user),
-            "custom_reply_to": reply_to,
-        }
-    ).insert(ignore_permissions=True)
+    doc = {
+        "doctype": "Comment",
+        "comment_type": "Comment",
+        "reference_doctype": "Customer Feedback",
+        "reference_name": feedback,
+        "content": comment.replace(' data-type="mention"', ""),
+        "comment_by": get_user_fullname(frappe.session.user),
+    }
+    if reply_to:
+        doc["custom_reply_to"] = reply_to
+    frappe.get_doc(doc).insert(ignore_permissions=True)
 
     enqueue(
         notify_feedback_nextpms_mentions,
@@ -460,8 +432,7 @@ def update_comment_in_feedback(comment_name: str, comment: str):
     Returns:
         list[dict]: The refreshed comment tree, as in get_feedback_comments.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     doc = get_feedback_comment_doc(comment_name)
     ensure_comment_author(doc)
     if is_blank(doc.content):
@@ -481,7 +452,9 @@ def delete_comment_from_feedback(comment_name: str):
 
     Only the comment's author (or Administrator) may delete it. The content is
     blanked while the author and thread structure are kept, so replies stay
-    anchored under the tombstone.
+    anchored under the tombstone. Sites without replies (see has_comment_replies)
+    keep the tombstone too: replies stored while frappe_comment_xt was installed
+    still link to it and nest again if the app is reinstalled.
 
     Args:
         comment_name: Name of the Comment to delete.
@@ -489,8 +462,7 @@ def delete_comment_from_feedback(comment_name: str):
     Returns:
         list[dict]: The refreshed comment tree, as in get_feedback_comments.
     """
-    only_for(ALLOWED_ROLES, message=True)
-    ensure_customer_feedback_available()
+    require_capability("projects_page")
     doc = get_feedback_comment_doc(comment_name)
     ensure_comment_author(doc)
     if is_blank(doc.content):
@@ -499,6 +471,15 @@ def delete_comment_from_feedback(comment_name: str):
     doc.content = ""
     doc.save(ignore_permissions=True)
     return get_feedback_comment_tree(doc.reference_name)
+
+
+def has_comment_replies() -> bool:
+    """Whether Comment has custom_reply_to, the reply link frappe_comment_xt adds.
+
+    next_pms doesn't require frappe_comment_xt, so without it feedback comments
+    are flat: no replies can be posted and every comment is listed as a root.
+    """
+    return frappe.get_meta("Comment").has_field("custom_reply_to")
 
 
 def ensure_feedback_exists(feedback: str):
@@ -541,6 +522,9 @@ def is_blank(content: str | None) -> bool:
 
 def get_feedback_comment_tree(feedback: str) -> list[dict]:
     """Fetch and nest all comments of a Customer Feedback record."""
+    fields = ["name", "owner", "content", "creation", "modified"]
+    if has_comment_replies():
+        fields.append("custom_reply_to")
     rows = frappe.get_all(
         "Comment",
         filters={
@@ -548,7 +532,7 @@ def get_feedback_comment_tree(feedback: str) -> list[dict]:
             "reference_name": feedback,
             "comment_type": "Comment",
         },
-        fields=["name", "owner", "content", "creation", "modified", "custom_reply_to"],
+        fields=fields,
         order_by="creation asc",
     )
     user_map = get_user_details_map([row.owner for row in rows])
@@ -556,8 +540,9 @@ def get_feedback_comment_tree(feedback: str) -> list[dict]:
     children_by_parent = {}
     roots = []
     for row in rows:
-        if row.custom_reply_to in names:
-            children_by_parent.setdefault(row.custom_reply_to, []).append(row)
+        parent = row.get("custom_reply_to")
+        if parent in names:
+            children_by_parent.setdefault(parent, []).append(row)
         else:
             roots.append(row)
     return [serialize_feedback_comment(row, user_map, children_by_parent) for row in roots]
@@ -577,7 +562,7 @@ def serialize_feedback_comment(row, user_map: dict, children_by_parent: dict) ->
         "user_full_name": user.get("full_name") or row.owner,
         "user_image": user.get("user_image"),
         "comment": "" if deleted else row.content,
-        "reply_to": row.custom_reply_to,
+        "reply_to": row.get("custom_reply_to"),
         "created_at": row.creation,
         "modified_at": row.modified,
         "edited": not deleted and row.modified != row.creation,

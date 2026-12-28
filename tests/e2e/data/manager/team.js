@@ -114,6 +114,10 @@ module.exports = {
     // Dedicated employee: submitting a shared account's week breaks TC11 and
     // TC6, which both need an unsubmitted timesheet. Swept up at teardown by
     // deleteEmployeeByName() via the "Playwright-" prefix.
+    // A Projects Manager edits anyone's time entry.
+    payloadCreateWeekEmployees: {
+      EdTeam: { managed: false, user: { roles: ["Projects Manager"] } },
+    },
     payloadCreateReviewee: {
       first_name: "Playwright-",
       last_name: "",
@@ -422,6 +426,8 @@ module.exports = {
     payloadCreateProject: {
       project_name: "TC92 Project",
       company: "rtCamp Solutions Pvt. Ltd.",
+      // ApSt* do not report to the manager, so their weeks reach him as this project's manager.
+      custom_project_manager: process.env.REP_MAN_EMAIL,
       customer: "Acme Corporation",
       custom_billing_type: "Fixed Cost",
       custom_currency: "INR",
@@ -543,8 +549,9 @@ module.exports = {
       custom_project_budget_hours: [],
     },
     employee: process.env.EMP3_NAME,
-    // Second filter value. Must be the business unit of `employee` above, or
-    // the two filters cannot intersect on them. Test Employee is Polaris.
+    // Second filter values: the Member Status and the Business Unit of `employee`
+    // above, or the filters cannot intersect on them. Test Employee is Polaris.
+    employeeStatus: "Active",
     businessUnit: "Polaris",
     // The Project filter matches on Timesheet Detail
     // (filters=[["Timesheet Detail","project","=",...]]), i.e. who *logged

@@ -7,6 +7,8 @@ from frappe import _
 from frappe.utils import getdate
 from frappe.utils.password import get_decrypted_password
 
+from next_pms.permissions.capabilities import require_capability
+
 INITIAL_DELAY = 30
 POLL_INTERVAL = 15
 MAX_POLL_DURATION = 840
@@ -31,8 +33,23 @@ def get_llm_urls() -> tuple[str, str] | None:
     return summarize_url, status_url
 
 
+def is_pm_report_configured() -> bool:
+    """Whether PM reports can be generated here: the Slack app is installed and the LLM service and its
+    API key are configured. Checked quietly, without the config-error logs of the helpers below."""
+    return bool(
+        frappe.db.exists("DocType", "Slack Channel")
+        and frappe.conf.get("llm_summarize_url")
+        and frappe.conf.get("llm_status_url")
+        and get_decrypted_password(
+            "Timesheet Settings", "Timesheet Settings", "pm_report_api_key", raise_exception=False
+        )
+    )
+
+
 def get_api_key() -> str | None:
-    api_key = get_decrypted_password("Timesheet Settings", "Timesheet Settings", "pm_report_api_key")
+    api_key = get_decrypted_password(
+        "Timesheet Settings", "Timesheet Settings", "pm_report_api_key", raise_exception=False
+    )
     if isinstance(api_key, str):
         api_key = api_key.strip()
     if not api_key:
@@ -53,6 +70,7 @@ def generate_pm_report(
     selected_repo: str | None = None,
     selected_board: str | None = None,
 ) -> dict:
+    require_capability("project_admin")
     frappe.has_permission("Project", doc=project, ptype="write", throw=True)
 
     urls = get_llm_urls()
@@ -103,7 +121,8 @@ def generate_pm_report(
         **({"previous_doc_url": previous_doc_url} if previous_doc_url else {}),
         "user_metadata": {
             "user_name": frappe.utils.get_fullname(frappe.session.user),
-            "user_email": frappe.session.user,
+            # A user ID is not an email address: from Frappe v17 a new user's ID is random
+            "user_email": frappe.get_cached_value("User", frappe.session.user, "email"),
         },
         "github_metadata": get_github_metadata(project_doc, selected_repo=selected_repo, selected_board=selected_board),
         "slack_metadata": {"channel_slug": project_doc.get("custom_slack_channel_slug") or ""},
@@ -374,6 +393,7 @@ def update_report_row(project, run_id, report_link=None, generated_on=None, stat
 @frappe.whitelist()
 def resync_report(project: str, run_id: str) -> dict:
     """Poll for document_url for a completed run"""
+    require_capability("project_admin")
     frappe.has_permission("Project", doc=project, ptype="write", throw=True)
 
     api_key = get_api_key()

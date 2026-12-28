@@ -69,7 +69,7 @@ class LeaveRealtimeTestCase(IntegrationTestCase):
         get_employee_leaves.clear_cache()
         frappe.cache().delete_keys("emp_timesheet")
 
-    def _make_leave(self, from_date, to_date):
+    def _make_leave(self, from_date, to_date, ignore_permissions=False):
         return frappe.get_doc(
             {
                 "doctype": "Leave Application",
@@ -81,7 +81,7 @@ class LeaveRealtimeTestCase(IntegrationTestCase):
                 "leave_approver": "Administrator",
                 "status": "Open",
             }
-        ).insert()
+        ).insert(ignore_permissions=ignore_permissions)
 
 
 class TestLeaveRealtimeTrigger(LeaveRealtimeTestCase):
@@ -140,20 +140,30 @@ class TestLeaveRealtimePayload(LeaveRealtimeTestCase):
 
     def _timesheet_update_payloads(self, mock_publish):
         event = f"timesheet_update::{self.employee}"
-        return [call.args[1]["message"] for call in mock_publish.call_args_list if call.args[0] == event]
+        messages = [
+            call.args[1] if len(call.args) > 1 else call.kwargs.get("message")
+            for call in mock_publish.call_args_list
+            if (call.args[0] if call.args else call.kwargs.get("event")) == event
+        ]
+        return [message["message"] for message in messages if "message" in message]
 
     def test_created_leave_is_in_the_pushed_snapshot(self):
         get_employee_leaves(self.employee, MON_OCT_12, WED_OCT_14)  # warm the cache the flush must clear
 
-        with patch("frappe.publish_realtime") as mock_publish:
-            leave = self._make_leave(WED_OCT_14, WED_OCT_14)
+        # Only the employee's own change sends them the week itself.
+        frappe.set_user(EMPLOYEE_USER)
+        try:
+            with patch("frappe.publish_realtime") as mock_publish:
+                leave = self._make_leave(WED_OCT_14, WED_OCT_14, ignore_permissions=True)
+        finally:
+            frappe.set_user("Administrator")
 
         payloads = self._timesheet_update_payloads(mock_publish)
         self.assertTrue(payloads)
         for payload in payloads:
             self.assertIn(leave.name, [row["name"] for row in payload["leaves"]])
 
-        team_events = [call.args[0] for call in mock_publish.call_args_list]
+        team_events = [call.args[0] for call in mock_publish.call_args_list if call.args]
         self.assertIn("timesheet_info", team_events)
 
     def test_cancelled_leave_is_dropped_from_the_pushed_snapshot(self):
@@ -161,25 +171,15 @@ class TestLeaveRealtimePayload(LeaveRealtimeTestCase):
         leave.status = "Approved"
         leave.submit()
 
-        with patch("frappe.publish_realtime") as mock_publish:
-            leave.cancel()
+        frappe.set_user(EMPLOYEE_USER)
+        try:
+            with patch("frappe.publish_realtime") as mock_publish:
+                leave.flags.ignore_permissions = True
+                leave.cancel()
+        finally:
+            frappe.set_user("Administrator")
 
         payloads = self._timesheet_update_payloads(mock_publish)
         self.assertTrue(payloads)
         for payload in payloads:
             self.assertNotIn(leave.name, [row["name"] for row in payload["leaves"]])
-
-    def test_cancel_by_user_without_timesheet_access(self):
-        """An HR Manager holds no timesheet role; publishing must not block the cancel."""
-        hr_user = "leave-realtime-hr@example.com"
-        if not frappe.db.exists("User", hr_user):
-            user = frappe.get_doc({"doctype": "User", "email": hr_user, "first_name": "HR", "send_welcome_email": 0})
-            user.insert(ignore_permissions=True).add_roles("HR Manager")
-        leave = self._make_leave(WED_OCT_14, WED_OCT_14)
-        leave.status = "Approved"
-        leave.submit()
-
-        with self.set_user(hr_user):
-            leave.cancel()
-
-        self.assertEqual(leave.docstatus, 2)

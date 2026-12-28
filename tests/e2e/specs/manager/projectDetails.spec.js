@@ -15,6 +15,9 @@ import {
 import { readJSONFile } from "../../utils/fileUtils";
 import { scaleTimeout } from "../../utils/timeouts";
 
+// Seeded by global setup; named here so a run of this spec alone seeds it.
+const FIXTURE = "TC299";
+
 // TC299 seeds the "E2E Prj Detail" project these cases open; see data/manager/projects.js.
 const DETAIL = "E2E Prj Detail";
 const SUMMARY = "<p>E2E Prj detail summary</p>";
@@ -30,7 +33,7 @@ test.describe("Manager: Project details", () => {
 
   test.beforeEach(async ({ page, jsonDir }) => {
     details = new ProjectDetailsPage(page);
-    data = (await readJSONFile(path.join(jsonDir, "TC299.json"))).TC299;
+    data = (await readJSONFile(path.join(jsonDir, `${FIXTURE}.json`)))[FIXTURE];
     project = data.payloadDeleteProject5.projectId;
   });
 
@@ -78,15 +81,11 @@ test.describe("Manager: Project details", () => {
     await details.goto(data.payloadDeleteProject.projectId);
     await expect(details.tab("Reports")).toHaveCount(0);
 
-    // Feedback and RAG stats follow site-wide switches (on where the rtcamp app is installed).
-    for (const [tab, flag] of [
-      ["Feedback", "has_customer_feedback"],
-      ["RAG stats", "show_rag_trigger_page"],
-    ]) {
-      await expect(details.tab(tab), tab).toHaveCount(
-        (await details.boot(flag)) ? 1 : 0,
-      );
-    }
+    // Feedback is always offered; RAG stats follows a site-wide switch (on where the rtcamp app is installed).
+    await expect(details.tab("Feedback")).toBeVisible();
+    await expect(details.tab("RAG stats")).toHaveCount(
+      (await details.boot("show_rag_trigger_page")) ? 1 : 0,
+    );
   });
 
   test("TC325: The Overview shows the project's details, members and customers", async ({
@@ -152,7 +151,7 @@ test.describe("Manager: Project details", () => {
     page.on("request", (req) => {
       if (
         req.method() === "PUT" &&
-        req.url().includes("/api/resource/Project/")
+        /\/api\/(resource|v2\/document)\/Project\//.test(req.url())
       )
         writes.push(req.url());
     });
@@ -177,21 +176,37 @@ test.describe("Manager: Project details", () => {
       .catch(() => null);
     await details.openInDesk.click();
     const opened = (await popup) ?? page;
-    await expect(opened).toHaveURL(new RegExp(`/desk/project/${project}`));
+    // Desk may put the workspace in the path: /desk/projects/project/<name>.
+    await expect(opened).toHaveURL(
+      new RegExp(`/desk/(?:[\\w-]+/)?project/${project}`),
+    );
   });
 
-  test("TC329: The Project Manager and Lead Engineer chosen in the sidebar show on the project and in the Projects list", async ({
+  test("TC329: The Lead Engineer picker offers only Projects User or higher, and the Project Manager and Lead Engineer chosen show on the project and in the Projects list", async ({
     page,
   }) => {
     allure.story("Projects");
+    const engineer = data.employees.PrjEngineer;
     await restore();
     try {
       await details.goto(project);
+      // EMP3 holds no PMS role, so they cannot be a Lead Engineer.
+      const offered = await details.searchPerson(
+        details.leadEngineer,
+        process.env.EMP3_NAME,
+      );
+      await expect(
+        offered.filter({ hasText: process.env.EMP3_NAME }),
+      ).toHaveCount(0);
+      // The picker is not a plain input while open; Escape closes it. The field is still
+      // empty here, so clearing it on close changes nothing.
+      await page.keyboard.press("Escape");
+
       await details.pickPerson(
         details.projectManager,
         process.env.REP_MAN_NAME,
       );
-      await details.pickPerson(details.leadEngineer, process.env.EMP3_NAME);
+      await details.pickPerson(details.leadEngineer, engineer.name);
       await expect
         .poll(async () => {
           const saved = await getDocument("Project", project);
@@ -200,7 +215,7 @@ test.describe("Manager: Project details", () => {
             saved.custom_engineering_manager,
           ];
         })
-        .toEqual([process.env.REP_MAN_EMAIL, process.env.EMP3_EMAIL]);
+        .toEqual([process.env.REP_MAN_EMAIL, engineer.user.email]);
 
       const list = new ProjectsListPage(page);
       await list.open({ search: DETAIL });
@@ -208,7 +223,7 @@ test.describe("Manager: Project details", () => {
         process.env.REP_MAN_NAME,
       );
       await expect(await list.cell(DETAIL, "Lead engineer")).toContainText(
-        process.env.EMP3_NAME,
+        engineer.name,
       );
     } finally {
       await restore();

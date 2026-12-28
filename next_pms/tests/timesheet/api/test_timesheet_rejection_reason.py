@@ -5,11 +5,7 @@ from erpnext import get_default_company
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate
 
-from next_pms.install import (
-    setup_timesheet_rejected_hours_field,
-    setup_timesheet_rejection_reason_field,
-    setup_timesheet_weekly_rejection_reason_field,
-)
+from next_pms.setup import install_custom_fields
 from next_pms.tests.utils import make_employee, make_holiday_list
 from next_pms.timesheet.api.team import _approve_or_reject_timesheet, get_team_timesheet_data
 from next_pms.timesheet.api.timesheet import get_timesheet_data, submit_for_approval
@@ -51,9 +47,7 @@ class TestTimesheetRejectionReason(IntegrationTestCase):
         # Week start is read via frappe.db.get_default, not System Settings directly.
         frappe.db.set_default("first_day_of_the_week", "Monday")
 
-        setup_timesheet_rejection_reason_field()
-        setup_timesheet_weekly_rejection_reason_field()
-        setup_timesheet_rejected_hours_field()
+        install_custom_fields()
 
         weekends = []
         date = getdate("2026-01-01")
@@ -268,6 +262,16 @@ class TestTimesheetRejectionReason(IntegrationTestCase):
         # A pending timesheet was never rejected, so it has no reason either.
         for date in (MON, THU, FRI):
             assert_day(date, "Approval Pending", None)
+
+    def test_administrator_may_name_the_employee_as_their_own_approver(self):
+        self.delete_test_week_timesheets()
+        for date in WEEK_DATES:
+            save_timesheet(
+                date=date, description=f"Work logged on {date}", task=self.task, hours=2, employee=self.employee
+            )
+        submit_for_approval(start_date=MON, employee=self.employee, approver=self.employee)
+        statuses = {row.custom_approval_status for row in self.get_timesheets_by_date().values()}
+        self.assertEqual(statuses, {"Approval Pending"})
 
     def test_endpoints_expose_parent_approval_fields(self):
         # Reject Tuesday (with a reason) and approve Wednesday; the rest stay pending.
