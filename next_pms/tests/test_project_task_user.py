@@ -81,7 +81,7 @@ class TestProjectTaskUser(IntegrationTestCase):
                 "doctype": "Timesheet",
                 "employee": self.other,
                 "parent_project": self.project,
-                "time_logs": [{"task": self._task(), "from_time": "2026-09-07", "hours": 1}],
+                "time_logs": [{"task": self._task(), "from_time": "2026-09-07", "hours": 1, "description": "work"}],
             }
         ).insert(ignore_permissions=True)
         self.assertNotIn(USER, get_timesheet_approver_users(self.other, "2026-09-07"))
